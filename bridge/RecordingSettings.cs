@@ -8,9 +8,21 @@ using System.Web.Script.Serialization;
 static class RecordingSettings {
     static readonly JavaScriptSerializer Json = new JavaScriptSerializer();
     static readonly string[] Fields = {
-        "framerate", "tickrate", "resolution", "beforeSeconds", "afterSeconds", "gapSeconds",
+        "framerate", "tickrate", "resolution", "beforeSeconds", "afterSeconds",
         "recordAudio", "playerVoicesEnabled", "showXRay", "showAssists", "showOnlyDeathNotices", "concatenateSequences", "roundKillFeed",
-        "showPlayerInfo", "showPlayerSteamId", "autoVersion", "playerInfoPosition", "speed"
+        "showPlayerInfo", "showPlayerSteamId", "autoVersion", "playerInfoPosition", "speed",
+        "feedRedBorder", "feedComposite", "feedKeepAlpha", "captureCrf", "finalCrf", "capturePreset", "chroma",
+        "crosshairMode", "crosshairSize", "crosshairThickness", "crosshairGap", "crosshairColor",
+        "crosshairAlpha", "crosshairDot", "crosshairOutline", "crosshairCfg",
+        "gameDisplay", "videoFormat", "encodingPreset", "previewFolder", "recordingFolder"
+    };
+    static readonly Dictionary<string,object> CaptureDefaults=new Dictionary<string,object>{
+        {"feedRedBorder",true},{"feedComposite",true},{"feedKeepAlpha",false},{"captureCrf",4},{"finalCrf",8},
+        {"capturePreset","superfast"},{"chroma","420"},{"crosshairMode","purple"},{"crosshairSize",3.5m},
+        {"crosshairThickness",1},{"crosshairGap",-0.5m},{"crosshairColor","#00ff00"},{"crosshairAlpha",255},
+        {"crosshairDot",false},{"crosshairOutline",false},{"crosshairCfg",""},
+        {"gameDisplay","windowed"},{"videoFormat","auto"},{"encodingPreset","c1"},
+        {"previewFolder",""},{"recordingFolder",""}
     };
     static readonly string[] Resolutions = {
         "1280x720", "1920x1080", "2560x1440", "3840x2160", "1280x960", "1440x1080"
@@ -26,6 +38,7 @@ static class RecordingSettings {
 
     static void Validate(Dictionary<string,object> data) {
         if (data==null) throw new InvalidDataException("录制配置格式有误");
+        data.Remove("gapSeconds");
         // 0.3 settings do not contain a player list.
         if(!data.ContainsKey("favoriteSteamIds")) data.Add("favoriteSteamIds",new string[0]);
         if(!data.ContainsKey("roundKillFeed")) data.Add("roundKillFeed",true);
@@ -38,6 +51,21 @@ static class RecordingSettings {
         if(!data.ContainsKey("playerInfoPosition")) data.Add("playerInfoPosition","bottom-left");
         if(Array.IndexOf(new[]{"bottom-left","bottom-right","top-left"},data["playerInfoPosition"] as string)<0)
             throw new InvalidDataException("玩家信息位置无效");
+        object legacyOutput;
+        if(data.TryGetValue("feedOutput",out legacyOutput)){
+            if(!data.ContainsKey("feedComposite"))data.Add("feedComposite",!Equals(legacyOutput,"intermediate"));
+            if(!data.ContainsKey("feedKeepAlpha"))data.Add("feedKeepAlpha",Equals(legacyOutput,"intermediate"));
+            data.Remove("feedOutput");
+        }
+        if(data.ContainsKey("capturePreset")&&!data.ContainsKey("encodingPreset"))
+            data.Add("encodingPreset",MatchesDefaults(data,"capturePreset","captureCrf","chroma")?"c1":"custom");
+        object oldCrosshair;
+        if(!data.ContainsKey("crosshairCfg")&&data.TryGetValue("crosshairMode",out oldCrosshair)&&Equals(oldCrosshair,"custom")&&
+            MatchesDefaults(data,"crosshairSize","crosshairThickness","crosshairGap","crosshairColor",
+                "crosshairAlpha","crosshairDot","crosshairOutline"))
+            data["crosshairMode"]="purple";
+        foreach(var option in CaptureDefaults)
+            if(!data.ContainsKey(option.Key))data.Add(option.Key,option.Value);
         if(data.Count!=Fields.Length+1) throw new InvalidDataException("录制配置格式有误");
         var ids=data["favoriteSteamIds"] as System.Collections.IList;
         if(ids==null || ids.Count>128) throw new InvalidDataException("常用玩家列表无效");
@@ -49,12 +77,48 @@ static class RecordingSettings {
             if (!data.ContainsKey(key)) throw new InvalidDataException("缺少录制配置项 " + key);
         Number(data,"framerate",1,1000,true);
         Number(data,"tickrate",0,512,true);
-        Number(data,"gapSeconds",0,3600,false);
         if (Number(data,"beforeSeconds",0,3600,false)+Number(data,"afterSeconds",0,3600,false)<=0)
             throw new InvalidDataException("击杀前后时长不能同时为零");
         if (Array.IndexOf(Resolutions, data["resolution"] as string)<0) throw new InvalidDataException("分辨率无效");
-        for (int i=6;i<Fields.Length-2;i++)
+        for (int i=5;i<Array.IndexOf(Fields,"playerInfoPosition");i++)
             if (!(data[Fields[i]] is bool)) throw new InvalidDataException(Fields[i]);
+        foreach(var option in CaptureDefaults)
+            if(option.Value is bool&&!(data[option.Key] is bool))throw new InvalidDataException(option.Key);
+        Number(data,"captureCrf",0,51,true);
+        Number(data,"finalCrf",0,51,true);
+        Number(data,"crosshairSize",0,20,false);
+        Number(data,"crosshairThickness",0,10,false);
+        Number(data,"crosshairGap",-20,20,false);
+        Number(data,"crosshairAlpha",0,255,true);
+        if(!System.Text.RegularExpressions.Regex.IsMatch(data["crosshairColor"] as string??"", @"\A#[0-9a-fA-F]{6}\z")||
+            Array.IndexOf(new[]{"purple","cfg","custom","game","hidden"},data["crosshairMode"] as string)<0||
+            Array.IndexOf(new[]{"ultrafast","superfast","veryfast","fast","medium"},data["capturePreset"] as string)<0||
+            Array.IndexOf(new[]{"420","444"},data["chroma"] as string)<0)
+            throw new InvalidDataException("准星或编码配置无效");
+        var cfg=data["crosshairCfg"] as string;
+        var encoding=data["encodingPreset"] as string;
+        if(cfg==null||cfg.Length>4096||encoding==null||
+            !System.Text.RegularExpressions.Regex.IsMatch(encoding,@"\A(?:custom|p0a?|phq|p[1-3]s?|(?:c|he|n)(?:[02]p?|1[ps]?)|nav1s?|[ai](?:[02]|1s?))\z")||
+            Array.IndexOf(new[]{"windowed","borderless","fullscreen"},data["gameDisplay"] as string)<0||
+            Array.IndexOf(new[]{"auto","mp4","mkv","mov"},data["videoFormat"] as string)<0)
+            throw new InvalidDataException("录制格式、预设或准星 CFG 无效");
+        data["previewFolder"]=OutputFolder(data["previewFolder"]);
+        data["recordingFolder"]=OutputFolder(data["recordingFolder"]);
+    }
+    internal static string OutputFolder(object value) {
+        var folder=value as string;
+        if(folder=="")return folder;
+        if(String.IsNullOrWhiteSpace(folder)||!System.Text.RegularExpressions.Regex.IsMatch(folder,@"\A(?:[a-zA-Z]:\\|\\\\[^\\])")||
+            folder.StartsWith(@"\\?\",StringComparison.Ordinal)||folder.StartsWith(@"\\.\",StringComparison.Ordinal))
+            throw new InvalidDataException("录制目录必须是完整的磁盘路径");
+        return Path.GetFullPath(folder);
+    }
+    static bool MatchesDefaults(Dictionary<string,object> data,params string[] keys){
+        foreach(var key in keys){
+            object value;
+            if(!data.TryGetValue(key,out value)||Json.Serialize(value)!=Json.Serialize(CaptureDefaults[key]))return false;
+        }
+        return true;
     }
 
     // The browser can never supply the file path or arbitrary file contents.

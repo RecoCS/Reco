@@ -1,7 +1,7 @@
 const form=$("settings")
 const keys=Object.keys(DEFAULTS)
 const customRates=[
-  {id:"fps",name:"framerate",values:[24,25,30,48,50,60,90,100,120,144,165,200,240,300,360,480]},
+  {id:"fps",name:"framerate",values:[24,25,30,48,50,60,90,100,120,144,165,180,200,240,300,360,400,420,480,500,600,800,960,1000]},
   {id:"tickrate",name:"tickrate",values:[0,32,64,128]}
 ]
 const cacheKey="recording.v1"
@@ -22,7 +22,25 @@ for(const {id,name,values} of customRates){
   }
 }
 const control=name=>form.querySelector('[name="'+name+'"]')
+const encodingGroups=new Map()
+for(const [id,profile] of Object.entries(VIDEO_PRESETS)){
+  if(!encodingGroups.has(profile.group)){
+    const group=document.createElement("optgroup")
+    group.label=profile.group
+    control("encodingPreset").append(group)
+    encodingGroups.set(profile.group,group)
+  }
+  encodingGroups.get(profile.group).append(new Option(id+" · "+profile.label,id))
+}
 function fill(s){
+  if(s.feedOutput==="composite"||s.feedOutput==="intermediate")
+    s={feedComposite:s.feedOutput==="composite",feedKeepAlpha:s.feedOutput==="intermediate",...s}
+  if(s.encodingPreset===undefined&&s.capturePreset!==undefined)
+    s={...s,encodingPreset:["capturePreset","captureCrf","chroma"].every(key=>s[key]===DEFAULTS[key])?"c1":"custom"}
+  if(s.crosshairCfg===undefined&&s.crosshairMode==="custom"&&
+    ["crosshairSize","crosshairThickness","crosshairGap","crosshairColor","crosshairAlpha","crosshairDot","crosshairOutline"]
+      .every(key=>s[key]===DEFAULTS[key]))
+    s={...s,crosshairMode:"purple"}
   s={...DEFAULTS,...s}
   for(const k of keys){
     const el=control(k)
@@ -39,7 +57,8 @@ function collect(){
   const s={}
   for(const k of keys){
     const el=control(k)
-    if(typeof DEFAULTS[k]==="boolean")s[k]=el.checked
+    if(k==="crosshairCfg"||el.readOnly)s[k]=el.value
+    else if(typeof DEFAULTS[k]==="boolean")s[k]=el.checked
     else if(el.type==="number"){
       if(!el.validity.valid||!Number.isFinite(el.valueAsNumber))return null
       s[k]=el.valueAsNumber
@@ -53,19 +72,41 @@ function applySettings(next){
   const rematch=next.autoVersion!==settings.autoVersion
   settings=next
   $("version-mode-note").textContent=next.autoVersion?
-    "只匹配独立客户端，优先同版，找不到时尝试兼容候选。":"严格同版。仅使用与 Demo 协议号完全一致的离线 CS2。"
+    "自动匹配时优先同版离线客户端，找不到时尝试兼容候选。":"离线客户端也按 Demo 协议号严格匹配。"
   for(const name of ["showXRay","showAssists","showOnlyDeathNotices"]){
     const el=control(name)
     el.disabled=next.roundKillFeed
     el.checked=next.roundKillFeed?name==="showOnlyDeathNotices":next[name]
   }
   control("playerVoicesEnabled").disabled=!next.recordAudio
+  $("feed-options").hidden=!next.roundKillFeed
+  $("feed-output-note").hidden=!next.roundKillFeed||next.feedComposite||next.feedKeepAlpha
+  control("concatenateSequences").disabled=next.roundKillFeed&&!next.feedComposite
+  const capture=videoCapture(next)
+  const preview=previewSettings(next)
+  $("preview-format").textContent="预览 · "+preview.resolution.replace("x"," × ")+" · "+preview.framerate+
+    " FPS"+(next.recordAudio?" · "+preview.audioSampleRate/1000+" kHz":"")+" · MP4"
+  for(const name of ["previewFolder","recordingFolder"])control(name).title=next[name]
+  const prores=capture.codec.startsWith("prores")
+  control("finalCrf").disabled=prores||(next.roundKillFeed&&!next.feedComposite)
+  control("videoFormat").disabled=prores
+  for(const key of ["capturePreset","captureCrf","chroma"])control(key).disabled=next.encodingPreset!=="custom"
+  const dimensions=next.resolution.split("x").map(Number)
+  const outputWidth=capture.stretch?2*Math.floor(dimensions[1]*8/9):dimensions[0]
+  $("encoding-note").textContent=capture.format.toUpperCase()+" · "+capture.codec+" · "+capture.pixel+
+    (capture.stretch?" · 输出 "+outputWidth+" × "+dimensions[1]:"")+
+    (prores?" · ProRes 使用 MOV":"")
+  $("crosshair-options").hidden=next.crosshairMode!=="custom"
+  $("crosshair-import").hidden=next.crosshairMode!=="cfg"
+  const crosshairCount=parseCrosshairCfg(next.crosshairCfg).length
+  $("crosshair-import-note").textContent=crosshairCount?"已载入 "+crosshairCount+" 项准星参数。":"请选择包含准星指令的 .cfg 文件。"
   control("showPlayerSteamId").disabled=!next.showPlayerInfo
   $("badge-options").hidden=!next.showPlayerInfo
   $("badge-preview").dataset.position=next.playerInfoPosition
   previewPlayer()
   $("warning").textContent=""
   recalculate()
+  if(demo)showPaths()
   if(rematch&&demo)detectGame()
 }
 function notice(message,detail="",warn=false){
@@ -113,6 +154,40 @@ function changed(){
 form.oninput=changed
 form.onchange=changed
 form.onsubmit=e=>e.preventDefault()
+const folderButtons=[$("pick-preview-folder"),$("pick-recording-folder")]
+async function chooseRecordingFolder(preview){
+  if(busy||folderButtons.some(button=>button.disabled))return
+  const name=preview?"previewFolder":"recordingFolder"
+  for(const button of folderButtons)button.disabled=true
+  try{
+    const path=await nativeTransfer({action:"pickRecordingFolder",preview,current:settings[name]},msg=>{
+      if(msg.state==="recordingFolder")return msg.path
+      if(msg.state==="cancel")return null
+    })
+    if(path&&!busy){
+      control(name).value=path
+      changed()
+    }
+  }catch(error){$("warning").textContent=error.message}
+  finally{for(const button of folderButtons)button.disabled=false}
+}
+folderButtons[0].onclick=()=>chooseRecordingFolder(true)
+folderButtons[1].onclick=()=>chooseRecordingFolder(false)
+$("crosshair-file").onchange=async event=>{
+  const input=event.target,file=input.files[0]
+  if(!file)return
+  try{
+    if(!/\.cfg$/i.test(file.name)||file.size>262144)throw Error("请选择 256 KB 以内的 .cfg 文件。")
+    const commands=parseCrosshairCfg(await file.text())
+    if(!commands.length)throw Error("文件里没有可用的准星参数。")
+    if(settings.crosshairMode!=="cfg"||busy)return
+    control("crosshairCfg").value=commands.join("\n")
+    changed()
+    $("crosshair-import-note").textContent="已载入 "+commands.length+" 项准星参数。"
+  }catch(error){
+    $("crosshair-import-note").textContent=error.message
+  }finally{input.value=""}
+}
 form.addEventListener("focusout",e=>{
   if(e.target.type==="number"&&!collect()){
     e.target.value=settings[e.target.name]
@@ -141,8 +216,7 @@ $("reset").onclick=()=>{
 }
 function cached(){
   try{
-    const old=Number(localStorage.getItem("gap")??6)
-    return JSON.parse(localStorage.getItem(cacheKey))||{...DEFAULTS,gapSeconds:old}
+    return JSON.parse(localStorage.getItem(cacheKey))||DEFAULTS
   }catch{return DEFAULTS}
 }
 async function initSettings(){

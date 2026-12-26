@@ -1,0 +1,278 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+using Microsoft.Win32.SafeHandles;
+using Row=System.Collections.Generic.Dictionary<string,object>;
+
+partial class Host {
+    internal sealed class DirectCapture {
+        readonly string encoder,root,output;
+        readonly Row config,ff;
+        readonly int slot,rate,limit;
+        readonly string display,audioCodec;
+        readonly Profile profile;
+        readonly List<string> takes=new List<string>();
+        internal const int FirstPlaybackTick=96;
+
+        internal DirectCapture(Row config,Profile profile,string encoder,string root,Row demo,string display,string audioCodec="-c:a aac -b:a 256k") {
+            this.config=config;
+            this.profile=profile;
+            this.encoder=encoder;
+            this.root=root;
+            this.display=display;
+            this.audioCodec=audioCodec;
+            output=Path.Combine(root,"recording");
+            ff=(Row)config["ffmpegSettings"];
+            var id=config["outputFileName"] as string;
+            Row player=Value((Row)demo["players"],id) as Row;
+            object userId=Value(player,"userId");
+            int index;
+            if(userId==null||!Int32.TryParse(Convert.ToString(userId,CultureInfo.InvariantCulture),out index)||index<0||index>255)
+                throw new InvalidDataException("Demo 中找不到录制玩家的观战位置："+id);
+            slot=index+1;
+            rate=Math.Max(1,Convert.ToInt32(demo["tickrate"]));
+            limit=Convert.ToInt32(demo["tickCount"]);
+        }
+
+        internal object Schedule() {
+            var sequences=(IList)config["sequences"];
+            var schedule=new List<object>();
+            string format=(string)ff["videoContainer"];
+            string codec=(string)ff["videoCodec"];
+            for(int i=0;i<sequences.Count;i++){
+                var sequence=(Row)sequences[i];
+                int start=Convert.ToInt32(sequence["startTick"]),end=Convert.ToInt32(sequence["endTick"]);
+                if(start<FirstPlaybackTick||end<=start||end>limit)
+                    throw new InvalidDataException("镜头超出此 Demo 可录制的 Tick 范围");
+                int setup=Math.Max(FirstPlaybackTick, start-rate);
+                string take=Path.Combine(output,"take-"+(i+1).ToString("D3")).Replace('\\','/');
+                string preset="reco"+(i+1);
+                var actions=new List<object>();
+                Action<int,string> add=(tick,cmd)=>actions.Add(new {tick,cmd});
+                if(setup>FirstPlaybackTick+1)add(FirstPlaybackTick,"demo_gototick "+(setup-1));
+                foreach(string cmd in new[]{"sv_cheats 1","volume 1","cl_demo_predict 0",
+                    "cl_hud_telemetry_frametime_show 0","cl_hud_telemetry_net_misdelivery_show 0",
+                    "cl_hud_telemetry_ping_show 0","cl_trueview_show_status 0","r_show_build_info 0",
+                    "mirv_streams record screen enabled 1","mirv_deathmsg clear","mirv_deathmsg filter clear"})
+                    add(setup,cmd);
+                add(setup,"cl_draw_only_deathnotices "+Flag(sequence,"showOnlyDeathNotices"));
+                add(setup,"spec_show_xray "+Flag(sequence,"showXRay"));
+                add(setup,"mp_display_kill_assists "+Flag(sequence,"showAssists"));
+                int voices=true.Equals(sequence["playerVoicesEnabled"])?-1:0;
+                add(setup,"tv_listen_voice_indices "+voices);
+                add(setup,"tv_listen_voice_indices_h "+voices);
+                add(setup,"mirv_deathmsg lifetime "+Convert.ToInt32(sequence["deathNoticesDuration"]));
+                add(setup,"mirv_streams record startMovieWav "+Flag(sequence,"recordAudio"));
+                add(setup,"mirv_streams record name \""+take+"\"");
+                add(setup,"mirv_streams settings add ffmpeg "+preset+" \"-c:v "+codec+" "+
+                    (string)ff["outputParameters"]+" {QUOTE}"+take+"\\\\video."+format+"{QUOTE}\"");
+                add(setup,"mirv_streams record screen settings "+preset);
+                add(setup,"mirv_streams record fps "+Convert.ToDouble(config["framerate"]).ToString(CultureInfo.InvariantCulture));
+                foreach(string cmd in ((string)sequence["cfg"]).Split(new[]{'\n'},StringSplitOptions.RemoveEmptyEntries))
+                    add(setup,cmd);
+                var players=(IList)sequence["playersOptions"];
+                if(players.Count>0){
+                    add(setup,"mirv_deathmsg filter add block=1");
+                    foreach(Row option in players)
+                        if(true.Equals(option["showKill"]))
+                            add(setup,"mirv_deathmsg filter add attackerMatch=x"+(string)option["steamId"]+
+                                " attackerIsLocal="+Flag(option,"highlightKill")+" block=0");
+                }
+                if(start-4>setup)add(start-4,"pause_playback");
+                add(start,"spec_mode 1");
+                add(start,"spec_player "+slot);
+                add(start,"mirv_streams record start");
+                add(end,"mirv_streams record end");
+                int advance=Math.Max(end,Math.Min(end+Math.Min(rate,32),limit-1));
+                add(advance,i==sequences.Count-1?"quit":"go_to_next_sequence");
+                schedule.Add(new {actions});
+            }
+            return schedule;
+        }
+
+        static int Flag(Row row,string key){return true.Equals(Value(row,key))?1:0;}
+        [DllImport("kernel32.dll",CharSet=CharSet.Unicode)]
+        static extern bool CreateHardLink(string alias,string source,IntPtr reserved);
+        [DllImport("kernel32.dll",SetLastError=true)]
+        static extern bool GetExitCodeProcess(SafeProcessHandle process,out uint code);
+        internal static uint CaptureExitCode(SafeProcessHandle process) {
+            uint code;
+            if(!GetExitCodeProcess(process,out code))
+                throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(),"无法读取 CS2 退出状态");
+            return code;
+        }
+
+        // Quote one Windows argv element, including an embedded quoted playdemo path.
+        internal static string Arg(string value) {
+            return "\""+Regex.Replace(value,@"(\\*)(?:""|$)",m=>
+                new string('\\',m.Groups[1].Length*2)+(m.Value.EndsWith("\"")?"\\\"":""))+"\"";
+        }
+        static void WriteNew(string file,byte[] data) {
+            using(var stream=new FileStream(file,FileMode.CreateNew,FileAccess.Write,FileShare.None))
+                stream.Write(data,0,data.Length);
+        }
+        sealed class TemporaryFile : IDisposable {
+            readonly string file;
+            readonly byte[] before,after;
+            internal TemporaryFile(string file,byte[] after) {
+                this.file=file;
+                this.after=after;
+                before=File.Exists(file)?File.ReadAllBytes(file):null;
+                Directory.CreateDirectory(Path.GetDirectoryName(file));
+                Set(after,before!=null);
+            }
+            void Set(byte[] data,bool exists) {
+                string temp=file+"."+Guid.NewGuid().ToString("N")+".tmp";
+                try{
+                    WriteNew(temp,data);
+                    if(exists)File.Replace(temp,file,null);
+                    else File.Move(temp,file);
+                }finally{if(File.Exists(temp))File.Delete(temp);}
+            }
+            public void Dispose() {
+                if(!File.Exists(file)||!File.ReadAllBytes(file).SequenceEqual(after))return;
+                if(before==null)File.Delete(file);
+                else Set(before,true);
+            }
+        }
+        internal static string AddPlaybackPlugin(string gameInfo) {
+            var mount=new Regex(@"(?m)^([ \t]*Game[ \t]+)csgo(?=[ \t\r]*$)");
+            if(!mount.IsMatch(gameInfo))throw new InvalidDataException("gameinfo.gi 缺少 CS2 的默认资源路径");
+            if(Regex.IsMatch(gameInfo,@"(?m)^[ \t]*Game[ \t]+csgo/csdm(?=[ \t\r]*$)"))return gameInfo;
+            return mount.Replace(gameInfo,m=>m.Groups[1].Value+"csgo/csdm\n"+m.Value,1);
+        }
+
+        internal void Run(string source) {
+            CheckGameIdle();
+            var schedule=Schedule();
+            if(root.IndexOfAny(new[]{';','"','\r','\n'})>=0)
+                throw new IOException("录制目录含游戏命令无法使用的字符");
+            Directory.CreateDirectory(output);
+            var demo=Path.Combine(root,"capture.dem");
+            var sidecar=demo+".json";
+            string csgo=Path.GetFullPath(Path.Combine(Path.GetDirectoryName(profile.exe),@"..\..\csgo"));
+            string gameInfo=Path.Combine(csgo,"gameinfo.gi");
+            string backup=gameInfo+".backup";
+            string dll=profile.plugin=="latest"?"server.dll":"server_"+profile.plugin+".dll";
+            var plugin=Path.Combine(Path.GetDirectoryName(ManagerPath()),@"resources\static\cs2",dll);
+            var settings=Encoding.UTF8.GetBytes("[Ffmpeg]\nPath="+encoder+"\n");
+            if(File.Exists(backup))throw new IOException("发现尚未恢复的 CS2 gameinfo.gi.backup，请结束上一次回放后再录制");
+            try{
+                if(!CreateHardLink(demo,source,IntPtr.Zero))File.Copy(source,demo);
+                WriteNew(sidecar,Encoding.UTF8.GetBytes(json.Serialize(schedule)));
+                byte[] original=File.ReadAllBytes(gameInfo);
+                string patched=AddPlaybackPlugin(File.ReadAllText(gameInfo));
+                WriteNew(backup,original);
+                try{
+                    using(var configFile=new TemporaryFile(gameInfo,Encoding.UTF8.GetBytes(patched)))
+                    using(var server=new TemporaryFile(Path.Combine(csgo,@"csdm\bin\server.dll"),File.ReadAllBytes(plugin)))
+                    using(var ffmpegIni=new TemporaryFile(Path.Combine(Path.GetDirectoryName(profile.hlaeExe),@"ffmpeg\ffmpeg.ini"),settings)){
+                        Launch(demo);
+                    }
+                }finally{
+                    if(File.Exists(backup)&&File.ReadAllBytes(backup).SequenceEqual(original)&&
+                        File.ReadAllBytes(gameInfo).SequenceEqual(original))File.Delete(backup);
+                }
+                MuxTakes();
+                var isolated=Path.Combine(output,"game-config");
+                if(Directory.Exists(isolated))Directory.Delete(isolated,true);
+            }finally{
+                if(File.Exists(sidecar))File.Delete(sidecar);
+                if(File.Exists(demo))File.Delete(demo);
+            }
+        }
+
+        void Launch(string demo) {
+            string mode=display=="fullscreen"?"-fullscreen":display=="borderless"?"-sw -noborder":"-sw";
+            string gameArgs="-insecure -novid -width "+config["width"]+" -height "+config["height"]+
+                " "+mode+" +playdemo "+Arg(demo);
+            var hlaeDir=Path.GetDirectoryName(profile.hlaeExe);
+            var info=new ProcessStartInfo(profile.hlaeExe,"-customLoader -noGui -autoStart -noConfig -afxDisableSteamStorage"+
+                " -hookDllPath "+Arg(Path.Combine(hlaeDir,@"x64\AfxHookSource2.dll"))+
+                " -programPath "+Arg(profile.exe)+" -cmdLine "+Arg(gameArgs)){
+                UseShellExecute=false,WorkingDirectory=hlaeDir,CreateNoWindow=true
+            };
+            info.EnvironmentVariables["USRLOCALCSGO"]=Path.Combine(output,"game-config");
+            Directory.CreateDirectory(info.EnvironmentVariables["USRLOCALCSGO"]);
+            // The playback plugin reads its local sequence file at boot.
+            // Do not attach this session to any running CS:DM daemon.
+            info.EnvironmentVariables["CSDM_WS_PORT"]="65535";
+            CheckGameIdle();
+            DateTime launch=DateTime.UtcNow;
+            using(var loader=Process.Start(info)){
+                var startup=Stopwatch.StartNew();
+                while(startup.Elapsed<TimeSpan.FromSeconds(90)){
+                    if(loader.HasExited&&loader.ExitCode!=0)
+                        throw new IOException("HLAE 启动失败（"+loader.ExitCode+"）");
+                    foreach(var game in Process.GetProcessesByName("cs2")){
+                        using(game){
+                            if(!IsCaptureGame(game,launch))continue;
+                            WaitForGame(game);
+                            return;
+                        }
+                    }
+                    Thread.Sleep(400);
+                }
+                if(!loader.HasExited)loader.Kill();
+                throw new IOException("HLAE 未启动选中的 CS2 客户端");
+            }
+        }
+
+        bool IsCaptureGame(Process game,DateTime launch) {
+            try{
+                return game.StartTime.ToUniversalTime()>=launch.AddSeconds(-1)&&
+                    String.Equals(game.MainModule.FileName,profile.exe,StringComparison.OrdinalIgnoreCase);
+            }catch(InvalidOperationException){return false;}
+             catch(System.ComponentModel.Win32Exception){return false;}
+        }
+        void WaitForGame(Process game) {
+            // This is the game process launched by HLAE, attached by PID. Keep
+            // the native handle open across exit instead of using Process.ExitCode.
+            var handle=game.SafeHandle;
+            long size=-1;
+            var inactivity=Stopwatch.StartNew();
+            while(!game.WaitForExit(2000)){
+                long bytes=0;
+                foreach(var take in Directory.GetDirectories(output,"take-*"))
+                    foreach(var file in Directory.GetFiles(take,"video.*"))bytes+=new FileInfo(file).Length;
+                if(bytes!=size){size=bytes;inactivity.Restart();}
+                if(inactivity.Elapsed<TimeSpan.FromMinutes(6))continue;
+                if(!game.HasExited){game.Kill();game.WaitForExit();}
+                throw new IOException("HLAE 长时间没有写入新画面，已停止本次采集");
+            }
+            uint exitCode=CaptureExitCode(handle);
+            if(exitCode!=0)throw new IOException("CS2 采集异常退出（0x"+exitCode.ToString("X8")+"）");
+        }
+        void MuxTakes() {
+            var sequences=(IList)config["sequences"];
+            string format=(string)ff["videoContainer"];
+            for(int i=0;i<sequences.Count;i++){
+                var span=(Row)sequences[i];
+                string take="take-"+(i+1).ToString("D3");
+                string folder=Path.Combine(output,take);
+                string video=Path.Combine(folder,"video."+format);
+                if(!File.Exists(video)||new FileInfo(video).Length<128)
+                    throw new IOException("HLAE 未生成第 "+(i+1)+" 个镜头的底片");
+                string name="sequence-"+span["number"]+"-tick-"+span["startTick"]+"-to-"+span["endTick"]+"."+format;
+                string audio="";
+                if(true.Equals(span["recordAudio"])){
+                    var files=Directory.GetFiles(folder,"audio.wav",SearchOption.AllDirectories);
+                    if(files.Length!=1)throw new IOException("第 "+(i+1)+" 个镜头缺少唯一的 HLAE 音轨");
+                    audio=" -i "+Arg(files[0])+" -map 1:a:0 "+audioCodec;
+                }
+                RoundCapture.RunTool(encoder,output,"-hide_banner -v error -nostdin -n -i "+Arg(video)+audio+
+                    " -map 0:v:0 -c:v copy "+Arg(name));
+                takes.Add(folder);
+            }
+            foreach(string take in takes)Directory.Delete(take,true);
+        }
+    }
+}

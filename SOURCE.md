@@ -7,11 +7,11 @@
 例如选中同一名玩家第一、第三个击杀镜头，跳过第二个。
 
 1. 导入模块取得录像头、玩家名单、死亡事件和回合边界。SteamID64 全程按字符串传递，避免 JavaScript 数值精度丢失。
-2. plan.js 按 Tick 排序并排除热身、自杀和可识别的同队击杀。仅同一玩家同回合、相邻击杀间隔严格小于设定值时合并。前后时长换算成 Tick 后裁到可用范围。
+2. plan.js 按 Tick 排序并排除热身、自杀和可识别的同队击杀。每位玩家每回合一个镜头。首杀前和末杀后的时长分别换算为 Tick，限制在回合边界内。1vN 来自分析器的残局事件，或从浏览器解析到的回合内存活人数推导。
 3. app.js 的 show 构造候选列表，syncClips 从勾选框生成 selected。未选中的原始事件放入本次 Demo 的 WeakSet。调整时长后仍能识别同一事件，同 Tick 的两名受害者也可分别识别。重新导入会清空选择。
 4. players.js 的 recordTargets 只统计有片段的玩家。计划 JSON、录制确认框、按玩家导出与实际任务共用 selected。清空后禁止提交。玩家卡片仍显示整场统计，便于重新选择。
-5. playerJobs 按 SteamID64 分组。保留击杀提示时仅把同回合相邻且均勾选的片段放入同一次采集，例中的第一、第三段会分成两次。需要切分或变速时，每个 roundCuts 条目用 sequence、startTick 和 endTick 指明最终片段。
-6. Host 按批次检查版本，依次交给 CS Demo Manager 录制。RoundCapture 依据实际源 Tick 率换算帧号，处理切分、变速与合并。昵称在采集后由 FFmpeg 单独叠加，避免把字体路径和滤镜表达式传入游戏控制台。导出的独立 CS:DM JSON 不包含工作台的后处理步骤。
+5. playerJobs 按 SteamID64 分组。工作台录制只采集勾选的镜头，从 Demo 的原始死亡事件读取同回合击杀历史。每个镜头有独立的采集区间和击杀时间轴，跳过中间镜头仍保留发生过的击杀。
+6. Host 按批次检查版本，DirectCapture 生成播放插件的 Tick 指令并直接启动 HLAE，采集后将视频和游戏音轨封装为底片。RoundCapture 按源 Tick 率换算帧号，处理切分和变速。KillFeed 在采集后按时间轴绘制透明画面。只需成片时，FFmpeg 直接把这些画面叠入底片；选择保留透明层时才编码带 Alpha 的 MOV。导出的独立 CS:DM JSON 使用原生击杀条。
 
 ## 文件索引
 
@@ -20,15 +20,18 @@
 | studio/manifest.json、background.js | 扩展入口、权限、更新检查、录制端口和配置写入队列 |
 | studio/index.html、style.css、radar.svg | 工作台布局、主题、图标 |
 | studio/import.js、worker.js | 本机文件选择、拖入缓存、WASM 解析与回退 |
-| studio/plan.js | 击杀分组、单人配置、摄像机、连续采集与切分计划 |
+| studio/csdm.js、bridge/CsdmLibrary.cs、CsdmDatabase.cs | 检测 CS:DM、列出录像与比赛、读取和导出比赛数据 |
+| studio/plan.js | 击杀分组、单人配置、摄像机、时间轴与采集计划 |
 | studio/app.js、players.js | 选择玩家与片段、时间轴、批量录制和 JSON/ZIP 导出 |
 | studio/settings.js、runtime.js、hlae.js | 参数校验与保存、游戏匹配和更新状态 |
-| bridge/Host.cs、DemoFiles.cs | Native Messaging 入口、任务互斥、Demo 解析、CS:DM CLI |
+| bridge/Host.cs、DemoFiles.cs | Native Messaging 入口、任务互斥、Demo 解析 |
 | bridge/RecordingSettings.cs | 校验、迁移和备份配置 |
-| bridge/Runtime.cs、Session.cs | 协议与插件匹配、临时修改和恢复 CS:DM 设置 |
+| bridge/Runtime.cs、Session.cs | 协议与插件匹配、旧版录制会话恢复 |
 | bridge/Steam.cs | 校验 Valve 签名，通过 SteamCMD 按需安装独立客户端 |
 | bridge/HlaeRelease.cs、HlaeUpdater.cs | 查询发布信息、下载校验、安装与回滚 |
 | bridge/RoundCapture.cs | 基于 FFmpeg 的切分、音画同步变速、合并与输出 |
+| bridge/DirectCapture.cs | HLAE 启动、逐 Tick 的采集计划、音画封装 |
+| bridge/KillFeed.cs | 击杀条渲染及透明视频时间轴 |
 
 ## 进程和数据
 
@@ -37,8 +40,11 @@ Chrome 通过 local.csdemo.studio 与 Host.exe 通信。消息是 UTF-8 JSON，�
 | 消息 | 目的 |
 | --- | --- |
 | pickDemo、importDemo、cacheDemo | 选择本机文件或分块缓存浏览器文件 |
+| listCsdm、openCsdmDemo、exportCsdm | 分批返回 CS:DM 录像库、打开本地录像、导出数据库中的比赛数据 |
+| getCsdmDetails | 按所选 Demo 校验值分批只读返回比赛、玩家、回合和击杀，工作台在当前选择中按校验值缓存详情 |
+| listCsdmTags、createCsdmTag、changeCsdmTag | 同步 CS:DM 标签、新建标签、按 Demo 校验值批量添加或移除指定标签 |
 | loadSettings、saveSettings | 读写录制参数与常用玩家 |
-| resolveVersion、selectGame、installOffline | 匹配版本、选择已有客户端或确认后单独下载 |
+| resolveVersion、selectGame、selectOfflineFolder、installOffline | 匹配独立客户端或请求使用同版 Steam 正式版，选择已有客户端，保存下载目录并在确认后下载 |
 | updateHlae | 检查并安装 HLAE 更新 |
 | recordBatch | 传入目标协议及分玩家的 jobs，接收进度和结果 |
 

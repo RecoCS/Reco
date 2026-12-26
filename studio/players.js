@@ -20,12 +20,18 @@ function updateTargets(){
   if(!demo)return
   const ready=targets.length>0 && !busy && !pendingIds()
   $("export").disabled=$("save").disabled=!ready
-  $("record").disabled=!ready||!demo.profile?.ready||demo.checking
+  const missingOutput=settings.roundKillFeed&&!settings.feedComposite&&!settings.feedKeepAlpha
+  const missingCfg=settings.crosshairMode==="cfg"&&!settings.crosshairCfg
+  $("record-preview").disabled=!ready||!demo.profile?.ready||demo.checking||missingCfg
+  $("record").disabled=$("record-preview").disabled||missingOutput
   $("remember").disabled=$("none").disabled=!chosenIds.size
   $("player-summary").textContent="已选 "+chosenIds.size+" / "+demo.players.length+" 人 · "+selected.length+" 个镜头"
   $("targets").textContent=pendingIds()?"请先保存并匹配刚刚输入的 ID。":targets.length?
     "录制视角 · "+targets.map(p=>p.name+" ("+p.id+") · "+p.count+" 镜").join("、"):chosenIds.size?"请在镜头列表中勾选片段。":"尚未选择录制玩家。"
-  $("record").textContent=!chosenIds.size?"请先选择玩家":!targets.length?"请先勾选镜头":demo.checking?"正在匹配版本":!demo.profile?.ready?"请先匹配版本":"录制所选 "+targets.length+" 人"
+  const recordingBlocker=!chosenIds.size?"请先选择玩家":!targets.length?"请先勾选镜头":
+    missingCfg?"请导入准星 CFG":demo.checking?"正在匹配版本":!demo.profile?.ready?"请先匹配版本":""
+  $("record-preview").title=recordingBlocker
+  $("record").title=recordingBlocker||(missingOutput?"请选择击杀画面输出":"")
   $("export").textContent=targets.length>1?"导出分玩家配置 ZIP":"导出 CS:DM 配置"
   for(const button of $("players").querySelectorAll("button")){
     const active=chosenIds.has(button.dataset.id)

@@ -1,11 +1,77 @@
 // All clip calculations, previews and exports use the same setting names and units.
 const DEFAULTS=Object.freeze({
-  framerate:300, tickrate:0, resolution:"3840x2160",
-  beforeSeconds:5, afterSeconds:5, gapSeconds:6,
+  framerate:60, tickrate:0, resolution:"3840x2160",
+  beforeSeconds:5, afterSeconds:5,
   recordAudio:true, playerVoicesEnabled:false, showXRay:false, showAssists:true,
   showOnlyDeathNotices:true, roundKillFeed:true, concatenateSequences:false,
-  showPlayerInfo:true, showPlayerSteamId:false, playerInfoPosition:"bottom-left", autoVersion:true,speed:"1"
+  showPlayerInfo:true, showPlayerSteamId:false, playerInfoPosition:"bottom-left", autoVersion:true,speed:"1",
+  feedRedBorder:true, feedComposite:true, feedKeepAlpha:false,
+  captureCrf:4, finalCrf:8, capturePreset:"superfast", chroma:"420",
+  gameDisplay:"windowed", videoFormat:"auto", encodingPreset:"c1", previewFolder:"", recordingFolder:"",
+  crosshairMode:"purple", crosshairCfg:"", crosshairSize:3.5, crosshairThickness:1, crosshairGap:-0.5,
+  crosshairColor:"#00ff00", crosshairAlpha:255, crosshairDot:false, crosshairOutline:false
 })
+function previewSettings(settings){
+  const [width,height]=settings.resolution.split("x").map(Number)
+  return {...settings,resolution:width*3===height*4?"960x720":"1280x720",
+    framerate:Math.min(settings.framerate,30),encodingPreset:"c2",videoFormat:"mp4",
+    audioSampleRate:24000,audioBitrate:96,finalCrf:18,concatenateSequences:true,
+    feedComposite:true,feedKeepAlpha:false}
+}
+// Values are from Purple-CSGO/CS2-Config-Presets' ffmpeg.cfg. The capture
+// pipeline supplies the output path, dimensions and frame rate separately.
+const VIDEO_PRESETS={}
+function videoPreset(group,id,label,codec,pixel,args,stretch=false){
+  VIDEO_PRESETS[id]={group,label,codec,pixel,args,stretch}
+}
+for(const [id,label,profile,pixel,alpha,stretch] of [
+  ["p0","4444",4,"yuv444p10le"],["p0a","4444 Alpha",4,"yuva444p10le",true],
+  ["phq","422 HQ",3,"yuv422p10le"],["p1","422",2,"yuv422p10le"],
+  ["p1s","422 · 拉伸 16:9",2,"yuv422p10le",false,true],["p2","422 LT",1,"yuv422p10le"],
+  ["p2s","422 LT · 拉伸 16:9",1,"yuv422p10le",false,true],["p3","422 Proxy",0,"yuv422p10le"],
+  ["p3s","422 Proxy · 拉伸 16:9",0,"yuv422p10le",false,true]
+])videoPreset("ProRes",id,label,alpha?"prores_ks":"prores",pixel,"-profile:v "+profile+(alpha?" -alpha_bits 8":""),stretch)
+const X264_DETAIL="ref=3:me=hex:subme=3:merange=12:aq-mode=2:aq-strength=0.9:no-fast-pskip=1"
+for(const [id,label,crf,qmax,pixel,stretch] of [
+  ["c0","无损",0,0,"yuv422p10le"],["c0p","无损 · 4:4:4",0,0,"yuv444p"],
+  ["c1","高画质",4,20,"yuv420p"],["c1s","高画质 · 拉伸 16:9",4,20,"yuv420p",true],
+  ["c1p","高画质 · 4:4:4",4,20,"yuv444p"],["c2","中画质",12,26,"yuv420p"],
+  ["c2p","中画质 · 4:4:4",12,26,"yuv444p"]
+])videoPreset("H.264 · x264",id,label,"libx264",pixel,
+  "-g 120 -keyint_min 1 "+(crf?"-preset superfast -crf "+crf+" -qmax "+qmax+" -x264-params "+X264_DETAIL:"-preset ultrafast -qp 0"),stretch)
+for(const [id,label,crf,qmax,pixel,stretch] of [
+  ["he0","无损",0,0,"yuv422p"],["he0p","无损 · 4:4:4",0,0,"yuv444p"],
+  ["he1","高画质",8,20,"yuv422p"],["he1s","高画质 · 拉伸 16:9",8,20,"yuv422p",true],
+  ["he1p","高画质 · 4:4:4",8,20,"yuv444p"],["he2","中画质",16,28,"yuv422p"],
+  ["he2p","中画质 · 4:4:4",16,28,"yuv444p"]
+])videoPreset("HEVC · x265",id,label,"libx265",pixel,
+  "-g 120 -keyint_min 1 -x265-params no-sao=1"+(crf?":bframes=0 -preset superfast -crf "+crf+" -qmax "+qmax:":bframes=0:lossless=1 -preset ultrafast"),stretch)
+for(const [id,label,qp,pixel,stretch] of [
+  ["n0","无损",0,"yuv420p"],["n0p","无损 · 4:4:4",0,"yuv444p"],
+  ["n1","高画质",14,"yuv420p"],["n1s","高画质 · 拉伸 16:9",14,"yuv420p",true],
+  ["n1p","高画质 · 4:4:4",14,"yuv444p"],["n2","中画质",20,"yuv420p"],
+  ["n2p","中画质 · 4:4:4",20,"yuv444p"]
+])videoPreset("HEVC · NVIDIA",id,label,"hevc_nvenc",pixel,
+  "-g 120 "+(qp?"-preset medium -tune hq -rc constqp -qp "+qp:"-tune lossless"),stretch)
+videoPreset("AV1 · NVIDIA","nav1","高画质","av1_nvenc","yuv420p","-g 120 -rc constqp -qp 16")
+videoPreset("AV1 · NVIDIA","nav1s","高画质 · 拉伸 16:9","av1_nvenc","yuv420p","-g 120 -rc constqp -qp 16",true)
+for(const [id,label,qp,stretch] of [
+  ["a0","QP 0",0],["a1","高画质",12],["a1s","高画质 · 拉伸 16:9",12,true],["a2","中画质",20]
+])videoPreset("HEVC · AMD",id,label,"hevc_amf","yuv420p","-usage 0 -quality 0 -rc cqp -qp_i "+qp+" -qp_p "+qp,stretch)
+for(const [id,label,quality,stretch] of [
+  ["i0","质量 0",0],["i1","高画质",12],["i1s","高画质 · 拉伸 16:9",12,true],["i2","中画质",20]
+])videoPreset("HEVC · Intel",id,label,"hevc_qsv","nv12","-global_quality "+quality+" -preset veryfast -g 120",stretch)
+function videoCapture(s){
+  const profile=Object.hasOwn(VIDEO_PRESETS,s.encodingPreset)?VIDEO_PRESETS[s.encodingPreset]:null
+  const pixel=profile?.pixel||"yuv"+s.chroma+"p"
+  const codec=profile?.codec||"libx264"
+  const prores=codec.startsWith("prores")
+  const format=prores?"mov":s.videoFormat==="auto"?"mp4":s.videoFormat
+  const args=(profile?.args||"-preset "+s.capturePreset+" -crf "+s.captureCrf+
+    " -g 120 -keyint_min 1 -x264-params "+X264_DETAIL)+" -pix_fmt "+pixel+
+    (prores?"":" -bf 0")+(profile?.stretch?" -vf scale=trunc(ih*8/9)*2:ih,setsar=1":"")
+  return {codec,format,args,pixel,stretch:!!profile?.stretch}
+}
 function tickRate(settings,detected){
   return settings.tickrate || detected || 64
 }
@@ -53,23 +119,38 @@ function matchPlayers(ids,players){
 // Keep the original event as a stable identity when timing changes regroup
 // kills. This also distinguishes two victims killed on the same tick.
 const sourceEvent=new WeakMap()
-function plan(events,limit,gap=6,rate=64,beforeSeconds=5,afterSeconds=5,rounds=null){
+function isEnemyKill(e){
+  const id=e.attacker_steamid
+  return !!id && id!=="0" && id!==e.user_steamid && !e.is_warmup_period &&
+    (e.attacker_team_num==null || e.attacker_team_num!==e.user_team_num)
+}
+function plan(events,limit,rate=64,beforeSeconds=5,afterSeconds=5,rounds=[],clutches=[]){
   const {before,after}=timing({beforeSeconds,afterSeconds},rate)
   const result=[], last=new Map()
   const bounds=(rounds||[]).filter(r=>Number.isInteger(r.start)).sort((a,b)=>a.start-b.start)
+  const duels=new Map()
+  for(const clutch of clutches){
+    if(!isPlayerId(clutch.id)||!Number.isInteger(clutch.opponents)||clutch.opponents<1||
+      !Number.isInteger(clutch.round)||!Number.isInteger(clutch.tick))continue
+    const key=clutch.id+"/"+clutch.round
+    const prior=duels.get(key)
+    if(!prior||clutch.tick<prior.tick)duels.set(key,clutch)
+  }
   let index=-1
   for(const e of [...events].sort((a,b)=>a.tick-b.tick)){
     const id=e.attacker_steamid
-    if(!id || id==="0" || id===e.user_steamid || e.is_warmup_period ||
-      (e.attacker_team_num!=null && e.attacker_team_num===e.user_team_num)) continue
-    const round=(e.total_rounds_played??0)+1
+    if(!isEnemyKill(e))continue
     while(index+1<bounds.length && bounds[index+1].start<=e.tick)index++
+    const round=bounds[index]?.round??((e.total_rounds_played??0)+1)
     const start=bounds[index]?.start??0
     const end=Math.min(limit||Infinity,bounds[index+1]?.start??Infinity,
       bounds[index]?.end>e.tick?bounds[index].end:Infinity)
     let c=last.get(id)
-    if(!c || c.round!==round || c.roundStart!==start || e.tick-c.kills.at(-1).tick>=gap*rate){
-      c={id,name:e.attacker_name||id,round,roundStart:start,startTick:Math.max(start,e.tick-before),kills:[]}
+    if(!c || c.round!==round || c.roundStart!==start){
+      const clutch=duels.get(id+"/"+round)
+      c={id,name:e.attacker_name||id,round,roundStart:start,roundBounded:index>=0,
+        startTick:Math.max(start,e.tick-before),kills:[],
+        ...(clutch?{clutch}:{})}
       last.set(id,c)
       result.push(c)
     }
@@ -107,10 +188,85 @@ function playerFilter(player,s,width,height){
     ":expansion=none:fontsize="+size+":fontcolor=white:box=1:boxcolor=0x0d141d@0.76:boxborderw="+pad+
     ":x="+x+":y="+y
 }
-function config(demoPath,clips,s=DEFAULTS,sourceRate=64){
+const PURPLE_CROSSHAIR=[
+  "crosshair 1","cl_show_observer_crosshair 0","cl_crosshair_drawoutline 0",
+  "cl_crosshair_dynamic_maxdist_splitratio 0.3","cl_crosshair_dynamic_splitalpha_innermod 1",
+  "cl_crosshair_dynamic_splitalpha_outermod 0.5","cl_crosshair_dynamic_splitdist 7",
+  "cl_crosshair_friendly_warning 1","cl_crosshair_outlinethickness 0.5",
+  "cl_crosshair_sniper_width 1","cl_crosshair_t 0","cl_crosshairalpha 255","cl_crosshaircolor 1",
+  "cl_crosshaircolor_b 50","cl_crosshaircolor_g 250","cl_crosshaircolor_r 50","cl_crosshairdot 0",
+  "cl_crosshairgap -0.5","cl_crosshairgap_useweaponvalue 0","cl_crosshairsize 3.5","cl_crosshairstyle 4",
+  "cl_crosshairthickness 1","cl_crosshairusealpha 1","cl_fixedcrosshairgap 3","cl_crosshair_recoil 0",
+  ...["decoy","explosive","fire","flash","smoke"].map(grenade=>"cl_grenadecrosshair_"+grenade+" 0")
+]
+const CROSSHAIR_CVARS=new Set(PURPLE_CROSSHAIR.map(line=>line.split(" ")[0]))
+function parseCrosshairCfg(text){
+  const values=new Map()
+  for(const line of text.replace(/\/\*[^]*?\*\//g,"").replace(/\/\/[^\r\n]*/g,"").split(/[;\r\n]/)){
+    const match=line.trim().match(/^([a-z_][a-z_0-9]*)\s+(?:"([+-]?(?:\d+\.?\d*|\.\d+))"|([+-]?(?:\d+\.?\d*|\.\d+)))$/i)
+    const key=match?.[1].toLowerCase()
+    if(!CROSSHAIR_CVARS.has(key))continue
+    const value=Number(match[2]??match[3])
+    if(Math.abs(value)<=10000)values.set(key,key+" "+value.toFixed(6).replace(/\.?0+$/,""))
+  }
+  return [...values.values()]
+}
+function crosshairCommands(s){
+  if(s.crosshairMode==="game")return []
+  if(s.crosshairMode==="hidden")return ["crosshair 0"]
+  if(s.crosshairMode==="purple")return PURPLE_CROSSHAIR
+  if(s.crosshairMode==="cfg")return [...PURPLE_CROSSHAIR,...parseCrosshairCfg(s.crosshairCfg)]
+  const rgb=s.crosshairColor.slice(1).match(/../g).map(hex=>parseInt(hex,16))
+  return ["crosshair 1","cl_show_observer_crosshair 0","cl_crosshairstyle 4",
+    "cl_crosshairsize "+s.crosshairSize,"cl_crosshairthickness "+s.crosshairThickness,
+    "cl_crosshairgap "+s.crosshairGap,"cl_crosshairgap_useweaponvalue 0",
+    "cl_crosshaircolor 5",...rgb.map((value,i)=>"cl_crosshaircolor_"+"rgb"[i]+" "+value),
+    "cl_crosshairusealpha 1","cl_crosshairalpha "+s.crosshairAlpha,
+    "cl_crosshairdot "+Number(s.crosshairDot),"cl_crosshair_drawoutline "+Number(s.crosshairOutline),
+    "cl_crosshair_outlinethickness 0.5","cl_crosshair_t 0","cl_crosshair_recoil 0",
+    "cl_crosshair_sniper_width 1","cl_crosshair_friendly_warning 1",
+    ...["decoy","explosive","fire","flash","smoke"].map(grenade=>"cl_grenadecrosshair_"+grenade+" 0")]
+}
+function feedEvents(clip,events){
+  return events.filter(e=>e.attacker_steamid===clip.id && isEnemyKill(e) &&
+    (clip.roundBounded||(e.total_rounds_played??0)+1===clip.round) &&
+    e.tick>=clip.roundStart && e.tick<clip.endTick)
+    .sort((a,b)=>a.tick-b.tick).map(e=>({
+      tick:e.tick, attacker:e.attacker_name||clip.name, victim:e.user_name||"?", weapon:e.weapon||"?",
+      attackerTeam:e.attacker_team_num??0, victimTeam:e.user_team_num??0,
+      headshot:!!e.headshot, smoke:!!e.thrusmoke, penetration:Number(e.penetrated)||0,
+      blind:!!e.attackerblind, airborne:!!e.attackerinair, noScope:!!e.noscope,
+      domination:!!e.dominated, revenge:!!e.revenge, spin:!!e.kill360
+    }))
+}
+function predominantWeapon(clips){
+  const weapons=new Map()
+  const engineNames={M4A1SILENCER:"M4A1S",USPSILENCER:"USPS",GALILAR:"GALIL",SG556:"SG553"}
+  for(const c of clips)for(const kill of c.kills){
+    const key=String(kill.weapon??"").replace(/^weapon_/i,"").replace(/_(?:txz\d+|vip)$/i,"")
+      .replace(/[^a-z0-9]/gi,"").toUpperCase()
+    if(!key||key==="UNKNOWN")continue
+    const weapon=engineNames[key]??key
+    weapons.set(weapon,(weapons.get(weapon)||0)+1)
+  }
+  let result="Unknown",max=0
+  for(const [weapon,count] of weapons){
+    if(count>max){result=weapon;max=count}
+  }
+  return result
+}
+function captureNames(demo,player,clips){
+  const rounds=[...new Set(clips.map(c=>c.round))].sort((a,b)=>a-b)
+  const describe=items=>({kills:items.reduce((total,c)=>total+c.kills.length,0),
+    opponents:items.length===1?items[0].clutch?.opponents??0:0,weapon:predominantWeapon(items)})
+  return {demo,player,clips:clips.map(c=>({...describe([c]),rounds:[c.round]})),
+    combined:{...describe(clips),rounds}}
+}
+function config(demoPath,clips,s=DEFAULTS,sourceRate=64,rebuild=false){
   const [width,height]=s.resolution.split("x").map(Number)
   const clean=s.roundKillFeed
   const voice=s.recordAudio&&s.playerVoicesEnabled
+  const crosshair=crosshairCommands(s)
   // CS:DM writes the lifetime at tick 1. Use the same upper bound for all
   // sequences, then clear at each new round rather than waiting for a timeout.
   const lifetime=clean?Math.ceil(Math.max(0,...clips.map(c=>c.endTick-c.startTick))/sourceRate)+3:5
@@ -118,24 +274,25 @@ function config(demoPath,clips,s=DEFAULTS,sourceRate=64){
     concatenateSequences:s.concatenateSequences,sequences:clips.map((c,i)=>({
       number:i+1,startTick:c.startTick,endTick:c.endTick,showXRay:!clean&&s.showXRay,showAssists:!clean&&s.showAssists,
       showOnlyDeathNotices:clean||s.showOnlyDeathNotices,
-      playersOptions:clean?[{steamId:c.id,playerName:displayName(c),showKill:true,highlightKill:true,isVoiceEnabled:voice}]:[],
+      playersOptions:clean?[{steamId:c.id,playerName:displayName(c),showKill:!rebuild,highlightKill:!rebuild,isVoiceEnabled:voice}]:[],
       cameras:[],recordAudio:s.recordAudio,playerVoicesEnabled:voice,deathNoticesDuration:lifetime,
-      ...(clean?{cfg:["cl_draw_only_deathnotices 1","cl_showfps 0","cl_showpos 0","mirv_deathmsg clear",
-        "mirv_deathmsg lifetime "+lifetime,"mirv_deathmsg lifetimeMod 1"].join("\n")}:{}),
+      cfg:[...(clean?["cl_draw_only_deathnotices 1","cl_showfps 0","cl_showpos 0","r_show_build_info 0",
+        "cl_trueview_show_status 0","hud_showtargetid 0","mirv_deathmsg clear",
+        "mirv_deathmsg lifetime "+(rebuild?0:lifetime),"mirv_deathmsg lifetimeMod 1"]:[]),
+        "fps_max 0",...crosshair].join("\n"),
       playerCameras:[{tick:c.startTick,playerSteamId:c.id,playerName:c.name}]
     }))}
-  if(clean||s.showPlayerInfo||Number(s.speed)!==1){
-    const filter=s.showPlayerInfo&&clips.length?" -vf "+playerFilter(clips[0],s,width,height):""
-    cfg.recordingOutput="video"
-    cfg.encoderSoftware="FFmpeg"
-    cfg.ffmpegSettings={videoContainer:"mp4",videoCodec:"libx264",audioCodec:"aac",
-      constantRateFactor:17,audioBitrate:256,customLocationEnabled:false,customExecutableLocation:"",
-      inputParameters:"",outputParameters:"-preset veryfast -crf 17"+filter}
-  }
+  const capture=videoCapture(s)
+  cfg.recordingOutput="video"
+  cfg.encoderSoftware="FFmpeg"
+  cfg.ffmpegSettings={videoContainer:capture.format,videoCodec:capture.codec,audioCodec:"aac",
+    constantRateFactor:s.captureCrf,audioBitrate:s.audioBitrate??256,customLocationEnabled:false,customExecutableLocation:"",
+    inputParameters:"",outputParameters:capture.args}
   return cfg
 }
 
-function playerJobs(demoPath,clips,ids,options,output,sourceRate=64,allClips=clips){
+function playerJobs(demoPath,clips,ids,options,output,sourceRate=64,allClips=clips,events=null){
+  const rebuild=options.roundKillFeed && events!==null
   // Never bridge a deliberately skipped shot with a continuous round capture.
   const previous=new Map(),lastClip=new Map()
   for(const c of allClips){
@@ -154,14 +311,22 @@ function playerJobs(demoPath,clips,ids,options,output,sourceRate=64,allClips=cli
     const spans=[],cuts=[]
     for(const [index,c] of items.entries()){
       const prev=spans.at(-1)
-      if(options.roundKillFeed&&prev&&previous.get(c)===items[index-1]&&prev.round===c.round&&prev.roundStart===c.roundStart)
+      if(!rebuild&&options.roundKillFeed&&prev&&previous.get(c)===items[index-1]&&prev.round===c.round&&prev.roundStart===c.roundStart)
         prev.endTick=Math.max(prev.endTick,c.endTick)
       else spans.push({...c})
       cuts.push({sequence:spans.length,startTick:c.startTick,endTick:c.endTick})
     }
-    const cfg=config(demoPath,spans,options,sourceRate)
+    const cfg=config(demoPath,spans,options,sourceRate,rebuild)
     cfg.outputFolderPath=(output||demoPath.slice(0,-4)+"_clips")+"\\"+id
     cfg.outputFileName=id
-    return {id,name:items[0].name,cfg,cuts:!options.showPlayerInfo&&spans.length===items.length&&Number(options.speed)===1?null:cuts}
+    const feed=rebuild?{style:"purple",composite:options.feedComposite,keepAlpha:options.feedKeepAlpha,redBorder:options.feedRedBorder,
+      clips:items.map(c=>feedEvents(c,events))}:null
+    const {args,pixel,stretch}=videoCapture(options)
+    const width=stretch?2*Math.floor(cfg.height*8/9):cfg.width
+    const encoding={captureCrf:options.captureCrf,finalCrf:options.finalCrf,preset:options.capturePreset,
+      chroma:options.chroma,args,pixel,stretch,audioSampleRate:options.audioSampleRate??0,
+      badge:options.showPlayerInfo?playerFilter(items[0],options,width,cfg.height):""}
+    return {id,name:items[0].name,cfg,feed,encoding,clips:items,
+      cuts:events===null&&!feed&&!options.showPlayerInfo&&spans.length===items.length&&Number(options.speed)===1?null:cuts}
   })
 }

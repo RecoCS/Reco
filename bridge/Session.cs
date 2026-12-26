@@ -2,17 +2,31 @@ using System;
 using System.IO;
 using System.Text;
 using System.Collections;
+using System.Linq;
+using System.Text.RegularExpressions;
 using Row=System.Collections.Generic.Dictionary<string,object>;
 
 partial class Host {
-    // The CLI's video JSON does not contain game paths. The CS:DM daemon
-    // reads these five keys from settings.json when the recording starts.
+    // The CLI's video JSON does not contain game paths or launch options.
     internal sealed class Session : IDisposable {
         readonly string file,journal;
-        static readonly string[] Keys={"cs2ExecutablePath","customCs2LocationEnabled","cs2PluginVersion",
+        static readonly string[] Keys={"cs2ExecutablePath","customCs2LocationEnabled","cs2PluginVersion","launchParameters",
             "customExecutableLocation","customLocationEnabled"};
         static Row Section(Row settings,int i){
-            return i<3?(Row)settings["playback"]:(Row)((Row)settings["video"])["hlae"];
+            return i<4?(Row)settings["playback"]:(Row)((Row)settings["video"])["hlae"];
+        }
+        internal static string DisplayArguments(string current,string mode){
+            if(mode==null)return current;
+            string flag;
+            switch(mode){
+                case "windowed":flag="-sw";break;
+                case "borderless":flag="-noborder";break;
+                case "fullscreen":flag="-fullscreen";break;
+                default:throw new InvalidDataException("CS2 录制窗口模式无效");
+            }
+            var tokens=Regex.Matches(current??"", @"(?:[^\s""]+|""[^""]*"")+").Cast<Match>();
+            return String.Join(" ",tokens.Select(token=>token.Value).Where(value=>!Regex.IsMatch(value,
+                @"\A-(?:sw|window|windowed|startwindowed|noborder|full|fullscreen)\z",RegexOptions.IgnoreCase)).Concat(new[]{flag}));
         }
         internal Session(string root){
             file=Path.Combine(root,"settings.json");
@@ -27,13 +41,14 @@ partial class Host {
                 File.Replace(temp,file,null);
             } finally {if(File.Exists(temp))File.Delete(temp);}
         }
-        internal void Apply(Profile p){
+        internal void Apply(Profile p,string mode=null){
             if(Pending)throw new IOException("上一场录制的配置尚未恢复");
             if(!p.ready||p.exe==null||p.hlaeExe==null)throw new IOException(p.message);
             string before=File.ReadAllText(file);
             var settings=json.Deserialize<Row>(before);
-            object[] values={p.exe,true,p.plugin,p.hlaeExe,true};
-            for(int i=0;i<Keys.Length;i++)Section(settings,i)[Keys[i]]=values[i];
+            object[] values={p.exe,true,p.plugin,DisplayArguments(Value(Section(settings,3),Keys[3]) as string,mode),p.hlaeExe,true};
+            for(int i=0;i<Keys.Length;i++)
+                if(i!=3||mode!=null)Section(settings,i)[Keys[i]]=values[i];
             var applied=json.Serialize(settings);
             string tmp=journal+"."+Guid.NewGuid().ToString("N")+".tmp";
             try{
@@ -56,7 +71,7 @@ partial class Host {
                 for(int i=0;i<Keys.Length;i++){
                     var key=Keys[i];
                     var section=Section(now,i);
-                    if(!section.ContainsKey(key)||!Object.Equals(section[key],Section(expected,i)[key]))continue;
+                    if(!section.ContainsKey(key)||!Object.Equals(section[key],Value(Section(expected,i),key)))continue;
                     if(Section(old,i).ContainsKey(key))section[key]=Section(old,i)[key];
                     else section.Remove(key);
                 }
@@ -65,17 +80,11 @@ partial class Host {
             File.Delete(journal);
         }
     }
-    static void CheckIdle(){
+    static void CheckGameIdle(){
         if(HlaeUpdater.Playing())throw new IOException("请先关闭已运行的 CS2 和 HLAE，避免打断当前游戏");
-        var queue=json.Deserialize<Row>(RunCli("video list --json","读取录制队列"));
-        if(true.Equals(queue["isPaused"]))throw new IOException("CS:DM 录制队列已暂停，请先恢复队列");
-        foreach(Row job in (IEnumerable)queue["videos"]){
-            var state=(string)job["status"];
-            if(state!="success" && state!="error")throw new IOException("CS:DM 正在处理其他任务，请等待其完成");
-        }
     }
     static void Recover(){
         var session=new Session(Csdm);
-        if(session.Pending){CheckIdle();session.Dispose();}
+        if(session.Pending){CheckGameIdle();session.Dispose();}
     }
 }

@@ -1,4 +1,4 @@
-chrome.action.onClicked.addListener(()=>chrome.tabs.create({url:chrome.runtime.getURL("index.html")}))
+chrome.action.onClicked.addListener(()=>chrome.tabs.create({url:chrome.runtime.getURL("index.html#csdm")}))
 
 // Keep the native recording session alive if the dashboard tab closes.
 chrome.runtime.onConnect.addListener(page=>{

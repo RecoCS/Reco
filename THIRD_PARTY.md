@@ -8,6 +8,8 @@
 
 ## 运行时外部依赖
 
+- 击杀条由 **Purp1e / Purple-CSGO** 的 [HLAE 中文站击杀信息生成器](https://hlae.site/hud/deathmsg) 渲染。工具的 [公开源码与渲染实现](https://github.com/Purple-CSGO/hlae-next-site/blob/master/app/hud/deathmsg/page.tsx) 由 Purp1e 维护。Reco 在独立的本地浏览器会话中使用原网页绘制击杀条。字体、图标和网页代码由原站加载，Reco 不随包分发。
+
 - [CS Demo Manager](https://github.com/akiver/cs-demo-manager) 提供分析器、CLI 与回放插件。
 - [HLAE](https://github.com/advancedfx/advancedfx) 提供游戏回放采集能力。
 - [FFmpeg](https://ffmpeg.org/) 用于编码、裁切与变速。

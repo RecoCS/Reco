@@ -2,6 +2,8 @@ using System;
 using System.IO;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Linq;
+using System.Security;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Windows.Forms;
@@ -14,8 +16,13 @@ partial class Host {
     static readonly string Games=Path.Combine(Directory.Exists(@"D:\")?@"D:\CS Demo Studio":Studio,"Versions");
     static readonly int[] Branches={14088,14129,14141,14167,14181,14200,14201};
     static readonly Dictionary<int,string> Versions=new Dictionary<int,string>{
-        {14088,"2.185.4"},{14129,"2.188.0"},{14141,"2.189.7"},{14167,"2.190.2"},
-        {14181,"2.192.1"},{14200,"2.193.1"},{14201,"2.193.2"},{14202,"2.194.0"}
+        {13992,"2.155.1"},{14030,"2.171.1"},
+        {14088,"2.185.4"},{14129,"2.188.0"},{14141,"2.189.7"},{14167,"2.190.2"},{14168,"2.191.0"},
+        {14181,"2.192.2"},{14200,"2.193.1"},{14201,"2.193.2"},{14202,"2.194.0"}
+    };
+    static readonly Dictionary<int,string[]> DepotManifests=new Dictionary<int,string[]>{
+        {13992,new[]{"6535426252465670104","1582393735542174870"}},
+        {14030,new[]{"570353454210110284","734640093393352243"}}
     };
     internal static string Patch(int protocol){
         if(protocol<13000||protocol>19999)throw new InvalidDataException("无法识别 Demo 网络协议");
@@ -68,36 +75,81 @@ partial class Host {
     static int GameVersion(string exe){
         if(String.IsNullOrEmpty(exe)||!File.Exists(exe)||!exe.EndsWith(@"\game\bin\win64\cs2.exe",StringComparison.OrdinalIgnoreCase))return 0;
         var dir=Path.GetFullPath(Path.Combine(Path.GetDirectoryName(exe),@"..\..\csgo"));
-        var info=Path.Combine(dir,"steam.inf");
-        if(!File.Exists(info)||!File.Exists(Path.Combine(dir,"gameinfo.gi"))||
+        if(!File.Exists(Path.Combine(dir,"gameinfo.gi"))||
            !File.Exists(Path.Combine(dir,@"bin\win64\client.dll")))return 0;
-        var version=Regex.Match(File.ReadAllText(info),@"(?im)^\s*PatchVersion\s*=\s*(1\.\d\d\.\d\.\d)\s*$");
+        return ReadPatchVersion(Path.Combine(dir,"steam.inf"));
+    }
+    static int ReadPatchVersion(string info){
+        var version=Regex.Match(ReadGameFile(info)??"", @"(?im)^\s*PatchVersion\s*=\s*(1\.\d\d\.\d\.\d)\s*$");
         return version.Success?Int32.Parse(version.Groups[1].Value.Replace(".","")):0;
     }
     static IEnumerable<string> Libraries(){
-        var steam=(Registry.GetValue(@"HKEY_CURRENT_USER\Software\Valve\Steam","SteamPath",null) as string)
-            ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),"Steam");
-        yield return steam.Replace('/','\\');
+        string steam=null;
+        try{steam=Registry.GetValue(@"HKEY_CURRENT_USER\Software\Valve\Steam","SteamPath",null) as string;}
+        catch(SecurityException){}
+        catch(UnauthorizedAccessException){}
+        if(String.IsNullOrWhiteSpace(steam))
+            steam=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),"Steam");
+        steam=steam.Replace('/','\\');
+        yield return steam;
         string vdf=Path.Combine(steam,@"steamapps\libraryfolders.vdf");
-        if(File.Exists(vdf))foreach(Match m in Regex.Matches(File.ReadAllText(vdf),@"""path""\s+""([^""]+)"""))
+        foreach(Match m in Regex.Matches(ReadGameFile(vdf)??"",@"""path""\s+""([^""]+)"""))
             yield return m.Groups[1].Value.Replace(@"\\",@"\");
     }
+    static string ReadGameFile(string path){
+        try{return File.Exists(path)?File.ReadAllText(path):null;}
+        catch(IOException){return null;}
+        catch(UnauthorizedAccessException){return null;}
+    }
+    internal static string PublicSteamGame(string library,int protocol){
+        var manifest=ReadGameFile(Path.Combine(library,@"steamapps\appmanifest_730.acf"));
+        if(manifest==null||!Regex.IsMatch(manifest,@"(?i)""appid""\s+""730""")||
+            !Regex.IsMatch(manifest,@"(?i)""StateFlags""\s+""4"""))return null;
+        foreach(Match branch in Regex.Matches(manifest,@"(?i)""BetaKey""\s+""([^""]*)"""))
+            if(branch.Groups[1].Length!=0&&!branch.Groups[1].Value.Equals("public",StringComparison.OrdinalIgnoreCase))return null;
+        var folder=Regex.Match(manifest,@"(?i)""installdir""\s+""([^""]+)""").Groups[1].Value;
+        if(String.IsNullOrWhiteSpace(folder)||folder=="."||folder==".."||folder.IndexOfAny(Path.GetInvalidFileNameChars())>=0)
+            return null;
+        var exe=GameExe(Path.Combine(library,@"steamapps\common",folder));
+        return GameVersion(exe)==protocol?Path.GetFullPath(exe):null;
+    }
     static string Registered(int p){return Path.Combine(Studio,"Versions",Patch(p)+".txt");}
+    static void RegisterGame(int protocol,string exe){
+        var saved=Registered(protocol);
+        Directory.CreateDirectory(Path.GetDirectoryName(saved));
+        File.WriteAllText(saved,exe);
+    }
+    static string DownloadRoot(){
+        var saved=ReadGameFile(Path.Combine(Studio,"offline-download-folder.txt"));
+        return String.IsNullOrWhiteSpace(saved)?null:saved.Trim();
+    }
     static IEnumerable<string> Subfolders(string path,string pattern){
         try{return Directory.Exists(path)?Directory.GetDirectories(path,pattern):new string[0];}
         catch(IOException){return new string[0];}
         catch(UnauthorizedAccessException){return new string[0];}
     }
-    static IEnumerable<string> GameCandidates(int protocol){
-        var saved=Registered(protocol);
-        if(File.Exists(saved))yield return File.ReadAllText(saved).Trim();
-        yield return GameExe(Path.Combine(Games,Patch(protocol)));
-        foreach(var folder in Subfolders(Games,"*"))yield return GameExe(folder);
+    internal static IEnumerable<string> OfflineCandidates(string folder,int depth){
+        if(String.IsNullOrEmpty(folder)||!Directory.Exists(folder))yield break;
+        yield return GameExe(folder);
+        if(depth==0||Directory.Exists(Path.Combine(folder,@"game\csgo")))yield break;
+        foreach(string child in Subfolders(folder,"*")){
+            var subfolder=new DirectoryInfo(child);
+            if(!subfolder.Exists||InstallLink(subfolder))continue;
+            foreach(string exe in OfflineCandidates(child,depth-1))yield return exe;
+        }
     }
-    // Never target the Steam-managed copy, even through a saved path.
-    static bool SteamManaged(string exe){
+    static IEnumerable<string> GameCandidates(int protocol,string downloadRoot){
+        var saved=Registered(protocol);
+        var registered=ReadGameFile(saved);
+        if(registered!=null)yield return registered.Trim();
+        foreach(var exe in OfflineCandidates(downloadRoot,2))yield return exe;
+        yield return GameExe(Path.Combine(Games,Patch(protocol)));
+        foreach(var exe in OfflineCandidates(Games,1))yield return exe;
+    }
+    // Keep automatic matching and downloads separate from the opt-in public Steam client.
+    static bool SteamManaged(string exe,IEnumerable<string> libraries=null){
         string path=Path.GetFullPath(exe);
-        foreach(var library in Libraries()){
+        foreach(var library in libraries??Libraries()){
             var common=Path.GetFullPath(Path.Combine(library,@"steamapps\common"))+"\\";
             if(path.StartsWith(common,StringComparison.OrdinalIgnoreCase))return true;
         }
@@ -105,13 +157,14 @@ partial class Host {
     }
     internal class Profile {
         public int protocol,gameProtocol;
-        public string demoGame,game,exe,plugin,hlae,hlaeExe,installed,folder,message;
-        public bool ready,estimated,alternative,canInstall;
+        public string demoGame,game,exe,plugin,hlae,hlaeExe,installed,folder,message,downloadRoot;
+        public string commonManifest,windowsManifest,hlaeManualFolder;
+        public bool ready,estimated,alternative,canInstall,canUseSteam,steam,downloadRootAvailable;
     }
-    static string FindGame(int p,HashSet<string> found){
+    static string FindGame(int p,HashSet<string> found,string downloadRoot,string[] libraries){
         var seen=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach(string exe in GameCandidates(p)){
-            if(String.IsNullOrWhiteSpace(exe)||!seen.Add(exe)||!File.Exists(exe)||SteamManaged(exe))continue;
+        foreach(string exe in GameCandidates(p,downloadRoot)){
+            if(String.IsNullOrWhiteSpace(exe)||!seen.Add(exe)||!File.Exists(exe)||SteamManaged(exe,libraries))continue;
             var root=Path.GetFullPath(Path.Combine(Path.GetDirectoryName(exe),@"..\..\.."));
             if(File.Exists(Path.Combine(root,".installing")))continue;
             int id=GameVersion(exe);
@@ -120,11 +173,12 @@ partial class Host {
         }
         return null;
     }
-    // Candidate snapshots only. Sharing a CS:DM plugin is not sufficient proof
-    // of playback compatibility. Never roll across a known breaking update.
+    // Demo compatibility candidates follow replay changes. The plugin depends on
+    // the selected client binary, including when that binary is in another plugin range.
     internal static int Candidate(int protocol){
+        if(protocol>=13948&&protocol<14030)return 14030;
         if(protocol>=14031&&protocol<14088)return 14088;
-        if(protocol>=14113&&protocol<14129)return 14129;
+        if(protocol>=14089&&protocol<14129)return 14129;
         if(protocol>=14130&&protocol<14141)return 14141;
         if(protocol>=14153&&protocol<14167)return 14167;
         if(protocol>=14169&&protocol<14181)return 14181;
@@ -135,70 +189,114 @@ partial class Host {
         exe=find(protocol);
         if(exe!=null||!automatic)return protocol;
         int candidate=Candidate(protocol);
-        if(candidate==protocol||Plugin(candidate)!=Plugin(protocol))return protocol;
+        if(candidate==protocol)return protocol;
         exe=find(candidate);
         if(exe!=null)return candidate;
-        return Array.IndexOf(Branches,protocol)>=0?protocol:candidate;
+        return Array.IndexOf(Branches,protocol)>=0||DepotManifests.ContainsKey(protocol)?protocol:candidate;
     }
-    internal static Profile Resolve(int protocol,bool prepare,bool automatic=true,int expected=0){
-        var found=new HashSet<string>();
-        string exe;
-        int target=ChooseGame(protocol,automatic,p=>FindGame(p,found),out exe);
-        if(expected!=0&&target!=expected)
-            throw new IOException("可用的 CS2 版本已变化，请重新检测并确认");
-        string game=Patch(target);
-        string plugin=Plugin(target);
-        var dll=Path.Combine(Path.GetDirectoryName(ManagerPath()),@"resources\static\cs2",
-            plugin=="latest"?"server.dll":"server_"+plugin+".dll");
+    static string HlaePin(int target){
         string pin;
         Versions.TryGetValue(target,out pin);
         // The next HLAE release adjusted the hook to CS2 1.41.6.8.
         // Label older builds in that window as estimates, never change CS2.
-        if(target>=14153 && target<14167)pin="2.190.2";
+        return target>=14153&&target<14167?"2.190.2":pin;
+    }
+    static bool ManualHlae(int protocol){
+        return protocol==13992||protocol==14030;
+    }
+    static bool HasPlugin(string plugins,string plugin){
+        return File.Exists(Path.Combine(plugins,plugin=="latest"?"server.dll":"server_"+plugin+".dll"));
+    }
+    static string HlaeDirectory(string pin,bool prepare){
         string hlaeDir=Path.Combine(Csdm,"hlae");
         if(pin!=null){
             Version version=new Version(pin);
             if(HlaeUpdater.Installed(hlaeDir)!=version||!HlaeUpdater.Complete(hlaeDir)){
                 hlaeDir=Path.Combine(Csdm,"studio-hlae","versions",pin);
-                if(prepare&&exe!=null)hlaeDir=new HlaeUpdater(Csdm,Send).Historical(version);
+                if(prepare)hlaeDir=new HlaeUpdater(Csdm,Send).Historical(version);
             }
+        }else{
+            var managed=Path.Combine(Csdm,"studio-hlae","latest");
+            var managedVersion=HlaeUpdater.Installed(managed);
+            var defaultVersion=HlaeUpdater.Installed(hlaeDir);
+            if(managedVersion!=null&&HlaeUpdater.Complete(managed)&&
+                (defaultVersion==null||!HlaeUpdater.Complete(hlaeDir)||managedVersion>defaultVersion))
+                hlaeDir=managed;
         }
+        return hlaeDir;
+    }
+    internal static Profile Resolve(int protocol,bool prepare,bool automatic=true,int expected=0,bool steam=false){
+        string demoGame=Patch(protocol);
+        var libraries=Libraries().Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        var downloadRoot=DownloadRoot();
+        bool rootAvailable=Directory.Exists(downloadRoot);
+        var found=new HashSet<string>();
+        string steamExe=libraries.Select(library=>PublicSteamGame(library,protocol)).FirstOrDefault(path=>path!=null);
+        string exe=steamExe;
+        int target=steam?protocol:ChooseGame(protocol,automatic,p=>FindGame(p,found,downloadRoot,libraries),out exe);
+        if(expected!=0&&target!=expected)
+            throw new IOException("可用的 CS2 版本已变化，请重新检测并确认");
+        string game=Patch(target),plugin=Plugin(target),pin=HlaePin(target);
+        // GitHub does not publish an asset digest for these 2024 releases.
+        bool manualHlae=ManualHlae(target);
+        var manager=FindManager();
+        var plugins=manager==null?null:Path.Combine(Path.GetDirectoryName(manager),@"resources\static\cs2");
+        bool pluginAvailable=plugins!=null&&HasPlugin(plugins,plugin);
+        var hlaeDir=HlaeDirectory(pin,prepare&&exe!=null&&pluginAvailable&&!manualHlae);
         var local=HlaeUpdater.Installed(hlaeDir);
         bool available=local!=null&&HlaeUpdater.Complete(hlaeDir)&&(pin==null||local.ToString()==pin);
-        var result=new Profile{protocol=protocol,gameProtocol=target,demoGame=Patch(protocol),alternative=target!=protocol,
-            game=game,exe=exe,plugin=plugin,
-            canInstall=exe==null&&File.Exists(dll)&&Array.IndexOf(Branches,target)>=0,
-            installed=String.Join("、",found),folder=Path.Combine(Games,game),
-            hlae=pin??Convert.ToString(local),estimated=(target>=14153&&target<=14167)||target==14181||pin==null,
-            hlaeExe=available?Path.Combine(hlaeDir,"HLAE.exe"):null};
-        if(!File.Exists(dll)){
-            result.message="CS:DM 缺少 "+Path.GetFileName(dll)+"，请更新 CS Demo Manager";
+        bool steamAvailable=false;
+        if(steamExe!=null&&plugins!=null&&HasPlugin(plugins,Plugin(protocol))){
+            var steamPin=HlaePin(protocol);
+            var steamHlae=HlaeDirectory(steamPin,false);
+            var steamLocal=HlaeUpdater.Installed(steamHlae);
+            steamAvailable=steamPin!=null&&!ManualHlae(protocol)||
+                steamLocal!=null&&HlaeUpdater.Complete(steamHlae)&&(steamPin==null||steamLocal.ToString()==steamPin);
         }
-        else if(exe==null)result.message="未找到离线 CS2 "+game+"，请选择独立游戏目录中的 cs2.exe";
+        string[] depots;
+        DepotManifests.TryGetValue(target,out depots);
+        var result=new Profile{protocol=protocol,gameProtocol=target,demoGame=demoGame,alternative=target!=protocol,
+            game=game,exe=exe,plugin=plugin,steam=steam,downloadRoot=downloadRoot,downloadRootAvailable=rootAvailable,
+            canInstall=!steam&&exe==null&&Array.IndexOf(Branches,target)>=0,
+            canUseSteam=steamAvailable,
+            installed=String.Join("、",found),folder=Path.Combine(downloadRoot??Games,game),
+            hlae=pin??Convert.ToString(local),estimated=manualHlae||(target>=14153&&target<=14167)||target==14181||pin==null,
+            hlaeManualFolder=manualHlae&&!available?hlaeDir:null,
+            commonManifest=depots==null?null:depots[0],windowsManifest=depots==null?null:depots[1],
+            hlaeExe=available?Path.Combine(hlaeDir,"HLAE.exe"):null};
+        string pluginMessage=manager==null?"录制需要安装 CS Demo Manager":"CS:DM 缺少所需播放插件，请更新 CS Demo Manager";
+        if(exe==null){
+            result.message=steam?"Steam 正式版与当前 Demo 不同版或仍在更新，请重新检测":
+                "未找到离线 CS2 "+game+(result.canInstall?"，可下载离线版":
+                    steamAvailable?"，可使用 Steam 版":depots!=null?"，可通过 Steam 控制台下载":
+                    "。可查 SteamDB 历史清单，或选择已有离线版");
+            if(!pluginAvailable)result.message+="。"+pluginMessage;
+        }
+        else if(!pluginAvailable)result.message=pluginMessage;
+        else if(!available&&manualHlae)result.message="请先安装 HLAE "+pin+"，再试录短片";
         else if(!available&&pin==null)result.message="请先完成 HLAE 更新";
         else {
             result.ready=true;
-            result.message=(result.alternative?"候选 CS2 ": "已匹配离线 CS2 ")+game+
+            result.message=(steam?"使用 Steam 正式版 CS2 ":result.alternative?"候选 CS2 ":"已匹配离线 CS2 ")+game+
                 (result.alternative?" · 需试播":" · 同版")+(available?"":"，首次录制将下载并校验 HLAE "+pin);
         }
         return result;
     }
-    static void SelectGame(int protocol,bool automatic,string[] args){
+    static bool SelectGame(int protocol,bool automatic,string[] args){
         using(var picker=new OpenFileDialog()){
             int candidate=automatic?Candidate(protocol):protocol;
             picker.Title="选择 CS2 "+Patch(protocol)+(candidate==protocol?"":" 或 "+Patch(candidate))+" 的游戏程序";
             picker.Filter="CS2 (cs2.exe)|cs2.exe";
             picker.RestoreDirectory=true;
             var owner=GetOwner(args);
-            if((owner.Handle==IntPtr.Zero?picker.ShowDialog():picker.ShowDialog(owner))!=DialogResult.OK)return;
+            if((owner.Handle==IntPtr.Zero?picker.ShowDialog():picker.ShowDialog(owner))!=DialogResult.OK)return false;
             if(SteamManaged(picker.FileName))throw new IOException("请选择 Steam 游戏库之外的独立客户端");
             var actual=GameVersion(picker.FileName);
             if(actual==0)throw new IOException("缺少 cs2.exe、steam.inf 或客户端组件，请选择完整的 CS2 安装");
             if(actual!=protocol&&actual!=candidate)throw new IOException("选中的是 "+Patch(actual)+"，当前 Demo 需要 "+Patch(protocol));
             CheckValve(picker.FileName);
-            var saved=Registered(actual);
-            Directory.CreateDirectory(Path.GetDirectoryName(saved));
-            File.WriteAllText(saved,picker.FileName);
+            RegisterGame(actual,picker.FileName);
+            return true;
         }
     }
 }

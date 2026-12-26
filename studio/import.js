@@ -35,6 +35,8 @@ function beginImport(name){
   shotRows=[]
   $("clips").replaceChildren()
   $("track").replaceChildren()
+  $("record").disabled=$("record-preview").disabled=true
+  $("status").textContent=""
   sourcePath=""
   droppedFile=null
   $("search").value=""
@@ -70,7 +72,9 @@ function showPaths(){
   }
   if(demo.original && demo.original!==sourcePath)node($("path"),"div","原始文件　"+demo.original)
   node($("path"),"div",(sourcePath===demo.original?"录像路径　":"兼容副本　")+sourcePath)
-  if(demo.output)node($("path"),"div","视频目录　"+demo.output)
+  const formal=settings.recordingFolder||demo.output
+  if(formal)node($("path"),"div","正式录制目录　"+formal)
+  if(settings.previewFolder)node($("path"),"div","预览目录　"+settings.previewFolder)
 }
 function parseInBrowser(file){
   return new Promise((resolve,reject)=>{
@@ -113,14 +117,14 @@ async function load(file){
   }catch(e){failImport("解析失败 · "+e.message)}
   finally{importing=false;$("choose").disabled=$("browser-open").disabled=false}
 }
-async function pickDemo(){
+async function pickDemo(path){
   if(busy||importing)return
   if(!globalThis.chrome?.runtime?.connectNative)return $("file").click()
   importing=true
   $("choose").disabled=$("open").disabled=$("browser-open").disabled=true
   const events=[]
   try{
-    const result=await nativeTransfer({action:"pickDemo"},value=>{
+    const result=await nativeTransfer(path?{action:"openCsdmDemo",path}:{action:"pickDemo"},value=>{
       if(value.state==="cancel")return null
       if(value.state==="parsing")beginImport(value.name)
       if(value.state==="events")events.push(...value.events)
@@ -170,7 +174,7 @@ async function transferFile(file,analyze){
     port.postMessage({chunk})
   })
 }
-$("open").onclick=$("drop").onclick=pickDemo
+$("open").onclick=$("drop").onclick=()=>pickDemo()
 $("browser-open").onclick=e=>{e.stopPropagation();$("file").click()}
 $("file").onchange=e=>{load(e.target.files[0]);e.target.value=""}
 document.ondragover=e=>{e.preventDefault();document.body.classList.add("dragging")}

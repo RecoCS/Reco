@@ -56,8 +56,8 @@ partial class Host {
     }
     static string VideoFolder(string path){
         string videos=Environment.GetFolderPath(Environment.SpecialFolder.MyVideos);
-        if(String.IsNullOrEmpty(videos)||Regex.IsMatch(videos,@"[^\x20-\x7e]"))return Path.ChangeExtension(path,null)+"_clips";
-        return Path.Combine(videos,"CS Demo Studio",Path.GetFileNameWithoutExtension(path)+"_clips");
+        if(String.IsNullOrEmpty(videos))videos=Path.GetDirectoryName(path);
+        return Path.Combine(videos,"CS Demo Studio");
     }
 
     static Owner GetOwner(string[] args){
@@ -84,15 +84,18 @@ partial class Host {
                 file=Path.ChangeExtension(file,null);
                 if(!File.Exists(file))throw new FileNotFoundException("这是官匹信息文件，请先在 CS2 下载同名 .dem 比赛录像");
             }
-            file=ValidDemo(file);
-            Send(new {state="parsing",name=Path.GetFileName(file)});
-            AnalyzeDemo(file,Send);
+            OpenDemo(file);
         }
     }
 
-    // Use the analyzer bundled with the installed manager. Only transmit the
-    // roster and kill data, never chat messages or the raw demo over the pipe.
-    internal static void AnalyzeDemo(string path,Action<object> report) {
+    static void OpenDemo(string file){
+        file=ValidDemo(file);
+        Send(new {state="parsing",name=Path.GetFileName(file)});
+        AnalyzeDemo(file,Send);
+    }
+
+    // Run the local analyzer directly, independently of the CS:DM daemon.
+    internal static Row ReadAnalyzedDemo(string path) {
         var analyzer=Path.Combine(Path.GetDirectoryName(ManagerPath()),@"resources\static\csda.exe");
         if(!File.Exists(analyzer))throw new FileNotFoundException("未找到 CS:DM 的 csda.exe，请检查安装路径");
         var temp=Directory.CreateDirectory(Path.Combine(Path.GetTempPath(),"csdemo-import-"+Guid.NewGuid().ToString("N")));
@@ -109,7 +112,14 @@ partial class Host {
             var files=temp.GetFiles("*.json");
             if(files.Length!=1)throw new InvalidDataException("CS:DM 没有返回唯一的解析结果");
             var parser=new JavaScriptSerializer{MaxJsonLength=128*1024*1024};
-            var data=parser.Deserialize<Row>(File.ReadAllText(files[0].FullName));
+            return parser.Deserialize<Row>(File.ReadAllText(files[0].FullName));
+        } finally {
+            foreach(var file in temp.GetFiles("*.json"))file.Delete();
+            if(temp.GetFileSystemInfos().Length==0)temp.Delete();
+        }
+    }
+    internal static void AnalyzeDemo(string path,Action<object> report) {
+            var data=ReadAnalyzedDemo(path);
             var roster=new List<object>();
             foreach(var item in (Row)data["players"]){
                 var p=(Row)item.Value;
@@ -122,9 +132,15 @@ partial class Host {
             if(data.ContainsKey("rounds") && data["rounds"] is IEnumerable){
                 foreach(Row round in (IEnumerable)data["rounds"]){
                     if(!round.ContainsKey("startTick"))continue;
-                    rounds.Add(new {start=round["startTick"],end=round.ContainsKey("endOfficiallyTick")?round["endOfficiallyTick"]:null});
+                    rounds.Add(new {round=Value(round,"number"),start=round["startTick"],end=Value(round,"endOfficiallyTick")});
                 }
             }
+            var clutches=new List<object>();
+            if(Value(data,"clutches") is IEnumerable)
+                foreach(Row clutch in (IEnumerable)data["clutches"]){
+                    clutches.Add(new {id=Convert.ToString(Value(clutch,"clutcherSteamId")),round=Value(clutch,"roundNumber"),
+                        tick=Value(clutch,"tick"),opponents=Value(clutch,"opponentCount"),won=Value(clutch,"hasWon")??Value(clutch,"won")});
+                }
             var events=new List<object>();
             foreach(Row k in (IEnumerable)data["kills"]){
                 events.Add(new {
@@ -134,17 +150,24 @@ partial class Host {
                     attacker_team_num=k["killerSide"],user_team_num=k["victimSide"],
                     attacker_X=k["killerX"],attacker_Y=k["killerY"],attacker_Z=k["killerZ"],
                     user_X=k["victimX"],user_Y=k["victimY"],user_Z=k["victimZ"],
-                    weapon=k["weaponName"],headshot=k["isHeadshot"]
+                    weapon=k["weaponName"],headshot=k["isHeadshot"],
+                    attackerblind=Value(k,"isKillerBlinded")??Value(k,"is_killer_blinded"),
+                    attackerinair=Value(k,"isKillerAirborne")??Value(k,"is_killer_airborne"),
+                    noscope=Value(k,"isNoScope"),thrusmoke=Value(k,"isThroughSmoke"),
+                    penetrated=Value(k,"penetratedObjects"),assistedflash=Value(k,"isAssistedFlash"),
+                    assister_steamid=Convert.ToString(Value(k,"assisterSteamId")),
+                    assister_name=Value(k,"assisterName"),assister_team_num=Value(k,"assisterSide"),
+                    dominated=Value(k,"dominated"),revenge=Value(k,"revenge"),kill360=Value(k,"kill360"),
+                    tradeKill=Value(k,"isTradeKill"),distance=Value(k,"distance"),
+                    victimAirborne=Value(k,"isVictimAirborne")??Value(k,"is_victim_airborne"),
+                    victimBlinded=Value(k,"isVictimBlinded")??Value(k,"is_victim_blinded"),
+                    victimInspectingWeapon=Value(k,"isVictimInspectingWeapon")
                 });
                 if(events.Count==200){report(new {state="events",events=events.ToArray()});events.Clear();}
             }
             var playback=SafeDemoPath(path);
             report(new {state="ready",path=playback,original=path,output=VideoFolder(playback),name=Path.GetFileName(path),roster=roster,events=events,
-                header=header,rounds=rounds,limit=data["tickCount"],detected=data["tickrate"]});
-        } finally {
-            foreach(var file in temp.GetFiles("*.json"))file.Delete();
-            if(temp.GetFileSystemInfos().Length==0)temp.Delete();
-        }
+                header=header,rounds=rounds,clutches=clutches,limit=data["tickCount"],detected=data["tickrate"]});
     }
 
     // A browser drop provides bytes but no original Windows path. Store one

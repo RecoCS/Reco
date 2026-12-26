@@ -10,7 +10,7 @@ function node(parent,tag,text){
   return el
 }
 function recalculate(){
-  const {beforeSeconds:before,afterSeconds:after,gapSeconds:gap,framerate,resolution,tickrate}=settings
+  const {beforeSeconds:before,afterSeconds:after,framerate,resolution,tickrate}=settings
   const split=before/(before+after)*100
   const span=timing(settings,rate())
   const total=span.before+span.after
@@ -30,9 +30,9 @@ function recalculate(){
   $("rate-note").classList.toggle("warn",mismatch)
   $("rate-note").textContent=mismatch?"Demo 检测为 "+demo.detected+" Tick，手动值会影响镜头时长。":
     tickrate?"按每秒 "+tickrate+" Tick 计算镜头位置。":demo?.detected?"已从 Demo 识别到每秒 "+demo.detected+" Tick。":"自动读取 Demo，无法识别时使用 64 Tick。"
-  $("hint").textContent=gap===0?"每次击杀单独生成镜头。":"同一玩家在同一回合内，相邻击杀间隔小于 "+gap+" 秒时合并镜头。"
+  $("hint").textContent="同一玩家同一回合的击杀合为一个镜头，时长从首杀前到末杀后。"
   if(demo){
-    demo.clips=plan(demo.events,demo.limit,gap,rate(),before,after,settings.roundKillFeed?demo.rounds:null)
+    demo.clips=plan(demo.events,demo.limit,rate(),before,after,demo.rounds,demo.clutches)
     demo.players=playerStats(demo.roster,demo.clips)
     display()
   }
@@ -40,18 +40,9 @@ function recalculate(){
 let shotRows=[]
 function syncClips(){
   selected=shotRows.filter(r=>r.box.checked).map(r=>r.clip)
-  const totals=new Map()
-  let mixed=false
-  for(const {box,bar,clip,cumulative} of shotRows){
+  for(const {box,bar} of shotRows){
     bar.classList.toggle("skipped",!box.checked)
-    const key=[clip.id,clip.round,clip.roundStart].join("/")
-    const previous=totals.get(key)||0
-    const kills=box.checked?previous+clip.kills.length:0
-    totals.set(key,kills)
-    cumulative.textContent=settings.roundKillFeed&&previous&&kills?"　回合累计 "+kills+" 杀":""
-    if(!box.checked&&clip.kills.some(k=>!demo.omitted.has(sourceEvent.get(k))))mixed=true
   }
-  $("clip-note").hidden=!mixed
   const total=shotRows.length
   $("clip-tools").hidden=!total
   $("clip-all").disabled=selected.length===total
@@ -104,9 +95,12 @@ function show(){
     box.onchange=()=>{markClip(row,box.checked);syncClips()}
     const details=node(line,"details","")
     const summary=node(details,"summary","R"+c.round+"　"+clock(c.startTick)+" – "+clock(c.endTick)+"　")
-    node(summary,"b",c.kills.length+"K　")
+    node(summary,"b",c.kills.length+" 杀　")
+    if(c.clutch){
+      const label=node(summary,"em","1v"+c.clutch.opponents+(typeof c.clutch.won==="boolean"?(c.clutch.won?" 胜":" 负"):"")+"　")
+      label.className="clutch-tag"
+    }
     node(summary,"span",c.name)
-    row.cumulative=node(summary,"em","")
     const title=summary.textContent
     box.setAttribute("aria-label","录制 "+title)
     const solo=node(line,"button","只选此镜")
@@ -131,7 +125,11 @@ function display(){
   if(!demo.initialized){
     demo.initialized=true
     matchFavorites()
-    $("game-install").hidden=$("game-details").hidden=true
+    $("game-install").hidden=$("game-depot-help").hidden=$("game-hlae-manual").hidden=
+      $("game-steam").hidden=$("game-details").hidden=true
+    resetDepotPanel()
+    $("game-folder").textContent="选择下载目录"
+    $("game-folder").title=""
     $("game-pair").textContent=""
     detectGame()
   }else{
@@ -150,24 +148,38 @@ function download(data,type){
   a.click()
   setTimeout(()=>URL.revokeObjectURL(a.href),10000)
 }
-$("save").onclick=()=>download(JSON.stringify({filename,header:demo.header,tickrate:rate(),gapSeconds:settings.gapSeconds,settings,playerIds:[...new Set(selected.map(c=>c.id))],clips:selected},null,2),"plan.json")
+$("save").onclick=()=>download(JSON.stringify({filename,header:demo.header,tickrate:rate(),settings,playerIds:[...new Set(selected.map(c=>c.id))],clips:selected},null,2),"plan.json")
 function recording(value){
   busy=value
   for(const id of ["params","reset","picker","clip-picker","id-editor","forget","open","browser-open"])$(id).disabled=value
-  for(const id of ["game-refresh","game-select","game-install"])$(id).disabled=value||!!demo?.checking
+  for(const id of gameButtons)$(id).disabled=value||!!demo?.checking
+  syncDepotActions()
   updateTargets()
 }
-async function runJobs(record){
+async function runJobs(record,preview=false){
   if(busy||importing||!selected.length||pendingIds())return
-  if(record&&(demo.checking||!demo.profile?.ready))return
+  const options=preview?previewSettings(settings):settings
+  if(record&&(demo.checking||!demo.profile?.ready||(options.crosshairMode==="cfg"&&!options.crosshairCfg)||
+    (options.roundKillFeed&&!options.feedComposite&&!options.feedKeepAlpha)))return
+  const outputFolder=(preview&&settings.previewFolder)||settings.recordingFolder
   const list=recordTargets().map(p=>p.name+" ("+p.id+") · "+p.count+" 个镜头").join("\n")
-  const captureInfo=settings.roundKillFeed?"\n击杀提示在本回合内累计。为保留提示，同回合相邻的已选镜头会连续采集再切分，跳过镜头后重新累计。":""
-  const label=settings.showPlayerInfo?(settings.showPlayerSteamId?"昵称和 SteamID64":"昵称"):"关闭"
+  const feedOutput=options.feedComposite
+    ?((options.concatenateSequences?"按玩家合并成片。":"按回合合成成片。")+
+      (options.feedKeepAlpha?"同时保留每个镜头的透明击杀层。":""))
+    :"输出每个镜头的底片与透明击杀层。"
+  const captureInfo=options.roundKillFeed?"\n"+feedOutput+"击杀提示在本回合内累计。":""
+  const label=options.showPlayerInfo?(options.showPlayerSteamId?"昵称和 SteamID64":"昵称"):"关闭"
   if(record){
     const p=demo.profile
-    const note=(p.alternative?"候选版本尚未验证实际播放兼容性。\n":"")
-    if(Number(settings.speed)>settings.framerate){$("status").textContent="请提高帧率，采集每秒至少需要一帧。";return}
-    if(!confirm(note+"按玩家分别录制以下镜头？请保持本页打开。\nDemo "+p.demoGame+" → CS2 "+p.game+" · HLAE "+p.hlae+" · 插件 "+p.plugin+"\n"+settings.resolution+" · "+settings.framerate+" FPS · "+settings.speed+"× · 玩家信息 "+label+captureInfo+"\n\n"+list))return
+    const note=(p.alternative?"候选版本尚未验证实际播放兼容性。\n":"")+
+      (p.steam?"本次使用 Steam 库中的 CS2。\n":"")
+    if(Number(options.speed)>options.framerate){$("status").textContent="请提高帧率，采集每秒至少需要一帧。";return}
+    const destination=outputFolder||demo.output||"系统视频目录"
+    const previewSubfolder=preview&&!settings.previewFolder
+    if(!confirm(note+(preview?"录制低分辨率预览":"正式录制")+"？请保持本页打开。\nDemo "+p.demoGame+
+      " → CS2 "+p.game+" · HLAE "+p.hlae+" · 插件 "+p.plugin+"\n"+options.resolution+" · "+options.framerate+
+      " FPS"+(options.audioSampleRate&&options.recordAudio?" · "+options.audioSampleRate/1000+" kHz":"")+
+      " · "+options.speed+"× · 玩家信息 "+label+"\n输出目录 "+destination+(previewSubfolder?"\\Preview":"")+captureInfo+"\n\n"+list))return
   }
   recording(true)
   let completed=0,jobs=[]
@@ -175,10 +187,9 @@ async function runJobs(record){
   try{
     const path=await ensurePath()
     const sourceRate=Number(demo.detected)||64
-    jobs=playerJobs(path,selected,chosenIds,settings,demo.output,sourceRate,demo.clips)
+    jobs=playerJobs(path,selected,chosenIds,options,outputFolder||demo.output,sourceRate,demo.clips,record?demo.events:null)
     if(!jobs.length)throw Error("没有匹配的录制玩家")
     if(!record){
-      for(const {cfg} of jobs)if(cfg.ffmpegSettings)cfg.ffmpegSettings.outputParameters=cfg.ffmpegSettings.outputParameters.split(" -vf ")[0]
       if(jobs.length===1)download(jobJson(jobs[0].cfg),jobs[0].id+".csdm.json")
       else download(jobsZip(jobs),"csdm.zip")
       $("status").textContent="已导出 "+jobs.length+" 份玩家配置"+(jobs.some(j=>j.cuts)?"，独立运行只输出原速素材。精确切分、倍速与昵称叠加请使用工作台。":"")
@@ -188,20 +199,26 @@ async function runJobs(record){
     await nativeTransfer({
       action:"recordBatch",autoVersion:settings.autoVersion,gameProtocol:demo.profile.gameProtocol,
       expectedProtocol:Number(demo.header.network_protocol),
-      jobs:jobs.map(job=>({...job.cfg,...(job.cuts?{roundCuts:job.cuts,sourceRate,speed:Number(settings.speed)}:{})}))
+      outputFolder,previewSubfolder:preview&&!settings.previewFolder,
+      steam:demo.profile.steam===true,steamExe:demo.profile.steam?demo.profile.exe:undefined,
+      jobs:jobs.map(job=>({...job.cfg,studioDisplay:options.gameDisplay,
+        studioNames:captureNames(demo.original?.split(/[\\/]/).at(-1)||demo.name||filename,job.name,job.clips),
+        ...(job.cuts?{roundCuts:job.cuts,sourceRate,speed:Number(options.speed),
+        studioEncoding:job.encoding,...(job.feed?{studioFeed:job.feed}:{})}:{})}))
     },msg=>{
       if(msg.state==="busy")throw Error(msg.message)
       if(msg.state==="progress")$("status").textContent=msg.message
       if(msg.state==="recorded"){
         completed=msg.completed
-        if(msg.folder)folders.push(msg.folder)
+        if(msg.folder&&!folders.includes(msg.folder))folders.push(msg.folder)
       }
       if(msg.state==="done")return true
     })
-    $("status").textContent="已完成 "+completed+" 名玩家的录制，输出位置 "+(folders.join(" · ")||demo.output||path.slice(0,-4)+"_clips")
+    $("status").textContent="已完成 "+completed+" 名玩家的"+(preview?"预览":"正式录制")+"，输出位置 "+(folders.join(" · ")||outputFolder||demo.output||path.slice(0,-4)+"_clips")
   }catch(e){
     $("status").textContent=(jobs[completed]?"已完成 "+completed+"/"+jobs.length+"，暂停于 "+jobs[completed].name+" · ":"")+e.message
   }finally{recording(false);if(record)detectGame()}
 }
 $("export").onclick=()=>runJobs(false)
 $("record").onclick=()=>runJobs(true)
+$("record-preview").onclick=()=>runJobs(true,true)

@@ -38,6 +38,17 @@ class TestUpdate {
             RecordingSettings.Handle(root,prefs);
             Assert(File.ReadAllText(file+".bak")==first, "back up prior settings");
             Assert(File.ReadAllText(file).Contains("\"speed\": \"0.25\"")&&File.ReadAllText(file).Contains("\"autoVersion\": false"),"speed and match preferences");
+            prefs.Remove("feedComposite");
+            prefs.Remove("feedKeepAlpha");
+            prefs["feedOutput"]="intermediate";
+            RecordingSettings.Handle(root,prefs);
+            Assert(!(bool)prefs["feedComposite"]&&(bool)prefs["feedKeepAlpha"]&&!prefs.ContainsKey("feedOutput"),
+                "migrate prior alpha-only output");
+            prefs["feedComposite"]=true;
+            RecordingSettings.Handle(root,prefs);
+            var dualOutput=serializer.Serialize(RecordingSettings.Handle(root,null));
+            Assert(dualOutput.Contains("\"feedComposite\":true")&&dualOutput.Contains("\"feedKeepAlpha\":true"),
+                "persist both output options");
             prefs["speed"]="0";
             Reject(()=>RecordingSettings.Handle(root,prefs),"invalid speed");
             prefs["speed"]="1";
