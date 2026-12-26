@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 400" fill="none">
+<defs>
+  <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
+    <path d="M0 32V0H32" stroke="#88d5c5" opacity=".19"/>
+    <circle r="1.7" fill="#b1e8da" opacity=".45"/>
+  </pattern>
+  <pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(35)">
+    <path d="M0 0v6" stroke="#85c9c1" stroke-width="2" opacity=".34"/>
+  </pattern>
+  <radialGradient id="pulse"><stop stop-color="#66ffc4" stop-opacity=".5"/><stop offset="1" stop-color="#32e9c0" stop-opacity="0"/></radialGradient>
+  <linearGradient id="look" x2=".5" y2="1"><stop stop-color="#6effd3" stop-opacity="0"/><stop offset="1" stop-color="#6effd3" stop-opacity=".5"/></linearGradient>
+  <path id="wall" d="M60 62h130v72h24v53H95v-31H60z M195 0h184v55H247v52h-24V42h-28z M238 246v-93h48v-57h106v28h-43v45h-19v43h-55v34z M426 3h72v64h72v65h-37V99H420V58h-26V38h32z M562 0h171v94h-49V72H598V34h-36z M618 121h96v153h-68v-37h-41v-44h13z M370 166h66v33h59v-25h62v78h-37v-14h-48v44h-50v-22h-52z M110 226h84v66h98v40H184v93H65v-67h41z M314 278h47v23h29v40h37v68H251v-37h63z M478 337h60v-42h40v111h-100z M605 314h88v99h-76v-52h-12z"/>
+</defs>
+<rect width="720" height="400" fill="url(#grid)"/>
+<g transform="rotate(-16 445 199)">
+  <use href="#wall" fill="#0b2325" stroke="#38726b" transform="translate(0 8)"/>
+  <use href="#wall" fill="#224441" stroke="#559385" stroke-width="1.5"/>
+  <g stroke="#8fcec0" stroke-opacity=".45" fill="url(#hatch)">
+    <path d="M252 55V19h65v36zM351 98v25h40V98zM238 180h21v65h-21zM370 201h49v58h-49zM557 176h-50v31h50zM644 123h68v27h-68zM333 302h57v39h-57zM538 296h38v45h-38zM93 100h96v33H93zM433 33h63v34h-63z"/>
+  </g>
+  <path d="M195 254h36v14h-36zm264-111h27v25h-27zm114 78h17v44h-17zm-283 30h19v16h-19zm-27-140h11v35h-11z" stroke="#72a99a"/>
+  <path d="M383 151v-24m5 24v-24m5 24v-24m5 24v-24m5 24v-24M155 208h32m-32 4h32m-32 4h32" stroke="#90bdb6" opacity=".6"/>
+</g>
+<g stroke="#6fe4c1" opacity=".31">
+  <circle cx="471" cy="202" r="176"/><circle cx="471" cy="202" r="120"/><circle cx="471" cy="202" r="64"/>
+  <circle cx="471" cy="202" r="185" stroke-dasharray="1 9" stroke-width="5"/>
+  <path d="M471 0v400M267 202h408" stroke-dasharray="3 7"/>
+</g>
+<path d="M208 277 291 242 336 285 411 263 403 223 471 202 458 151 535 128 575 143" stroke="#86f2cf" stroke-dasharray="5 5" stroke-width="2"/>
+<circle cx="471" cy="202" r="64" fill="url(#pulse)"/>
+<path d="M471 202 455 62q64 1 121 51z" fill="url(#look)"/>
+<circle cx="471" cy="202" r="20" stroke="#95ffde" stroke-width="1.5"/>
+<path d="m471 188 10 25-10-5-10 5z" fill="#a3ffe7" transform="rotate(18 471 202)"/>
+<g fill="#feb570" font-family="Segoe UI, sans-serif" font-size="16" font-weight="700" text-anchor="middle">
+ <rect x="563" y="129" rx="5" width="28" height="28" fill="#4d3b2e" stroke="#feb570"/><text x="577" y="149">A</text>
+ <rect x="278" y="228" rx="5" width="28" height="28" fill="#4d3b2e" stroke="#feb570"/><text x="292" y="248">B</text>
+</g>
+<g fill="#ec9c62" stroke="#ffbf72"><circle cx="545" cy="191" r="4"/><circle cx="350" cy="112" r="4"/></g>
+<g fill="#77f6d4"><circle cx="393" cy="279" r="4"/><circle cx="332" cy="266" r="4"/></g>
+</svg>

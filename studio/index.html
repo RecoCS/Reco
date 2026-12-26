@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CS Demo Studio · 击杀剪辑</title><link rel="stylesheet" href="style.css">
+</head>
+<body>
+<svg xmlns="http://www.w3.org/2000/svg" class="sprite" aria-hidden="true">
+  <symbol id="upload" viewBox="0 0 24 24"><path d="M12 15V3m-5 5 5-5 5 5M4 14v5q0 2 2 2h12q2 0 2-2v-5"/></symbol>
+  <symbol id="tune" viewBox="0 0 24 24"><path d="M3 6h5m5 0h8M3 18h9m5 0h4M3 12h12m5 0h1"/><circle cx="10" cy="6" r="2"/><circle cx="17" cy="12" r="2"/><circle cx="14" cy="18" r="2"/></symbol>
+  <symbol id="reset" viewBox="0 0 24 24"><path d="M4 10a8 8 0 1 1 2 8M4 4v6h6"/></symbol>
+  <symbol id="refresh" viewBox="0 0 24 24"><path d="M4 10a8 8 0 0 1 14-3l2 2m0-5v5h-5M20 14a8 8 0 0 1-14 3l-2-2m0 5v-5h5"/></symbol>
+  <symbol id="timeline" viewBox="0 0 24 24"><path d="M3 6v12M21 6v12M3 9h18M3 15h18M12 3v18M9 3h6"/></symbol>
+  <symbol id="scope" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M1 12h6m10 0h6M12 1v6m0 10v6"/><circle cx="12" cy="12" r="1"/></symbol>
+  <symbol id="disk" viewBox="0 0 24 24"><path d="M4 3h12l5 5v13H3V3zm3 0v6h9V3m-9 18v-7h10v7"/></symbol>
+  <symbol id="lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 1 1 8 0v3m-4 4v3"/></symbol>
+  <symbol id="layers" viewBox="0 0 24 24"><path d="m2 7 10-5 10 5-10 5zm0 5 10 5 10-5M2 17l10 5 10-5"/></symbol>
+  <symbol id="users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="4"/><path d="M2 21v-2a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v2m0-17a4 4 0 0 1 0 8m2 2a5 5 0 0 1 4 5v2"/></symbol>
+  <symbol id="download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4"/></symbol>
+</svg>
+<header><div class="wrap line">
+  <div class="brand">
+    <svg width="42" height="38" viewBox="0 0 42 38" aria-hidden="true"><path fill="#5cebc4" d="M1 32 13 6h8L9 32zm13 0L26 6l15 13z"/><path fill="#0f161a" d="m25 23 3-7 4 3z"/></svg>
+    <b>CS DEMO <span>STUDIO</span></b>
+  </div>
+  <div id="hlae" class="line" aria-label="HLAE 自动更新">
+    <a href="https://github.com/advancedfx/advancedfx/releases/latest" title="查看 HLAE 官方发布页" target="_blank" rel="noopener"><i></i>HLAE <span id="hlae-version"></span></a>
+    <span id="hlae-status" role="status">启动时自动更新</span>
+    <button id="hlae-check" class="ghost" disabled><svg><use href="#refresh"/></svg><span id="check-label">检查中…</span></button>
+  </div>
+</div></header>
+<main class="wrap">
+  <div class="line heading"><h1>击杀剪辑</h1>
+    <div class="line summary"><span id="quality"></span><span id="rate"></span>
+      <button id="open" class="ghost" hidden><svg><use href="#upload"/></svg>更换 Demo</button>
+    </div>
+  </div>
+  <div class="layout">
+    <div class="editor">
+      <input hidden type="file" id="file" accept=".dem">
+      <section class="panel hero" id="drop">
+        <div class="hero-copy">
+          <div class="eyebrow"><i></i> CS2 &nbsp; / &nbsp; DEMO</div>
+          <h2 id="message" role="status">导入比赛录像</h2>
+          <p>选择 .dem 文件，自动读取路径、玩家 ID 和击杀镜头。也可直接拖入。</p>
+          <button id="choose" class="primary"><svg><use href="#upload"/></svg>选择 Demo</button>
+          <button class="plain" id="browser-open" title="官匹或浏览器无法识别的录像将自动缓存并用本机助手解析">浏览器导入</button>
+        </div>
+        <small class="local"><svg><use href="#lock"/></svg>仅在本机解析</small>
+      </section>
+      <div id="work" hidden>
+        <section class="panel match">
+          <div class="line"><h2 id="match"></h2><span id="stats"></span></div>
+          <p id="version"></p>
+          <div class="runtime" id="runtime">
+            <div class="line"><strong id="game-status" role="status"></strong>
+              <div class="version-actions">
+                <button id="game-install" class="ghost" hidden>下载离线版</button>
+                <button id="game-select" class="plain">选择离线版</button>
+                <button id="game-refresh" class="plain">重新检测</button>
+              </div>
+            </div>
+            <div id="game-pair"></div>
+            <div id="game-note"></div>
+            <details id="game-details"><summary>程序路径</summary><div id="game-paths"></div></details>
+          </div>
+          <div id="track"></div>
+          <div class="line ticks"><span>00:00</span><span id="duration"></span></div>
+        </section>
+        <section class="panel roster">
+          <div class="line"><h2><svg><use href="#users"/></svg>录制玩家</h2><span id="player-summary" role="status"></span></div>
+          <fieldset id="picker">
+            <div class="player-tools">
+              <input type="search" id="search" placeholder="搜索昵称或 SteamID64" aria-label="筛选本场玩家">
+              <button class="ghost" id="all">全选可录玩家</button><button class="plain" id="none">清空选择</button>
+            </div>
+            <div id="players" role="group" aria-label="本场玩家"></div>
+            <div class="line"><p id="player-note"></p><button class="plain" id="remember">将所选设为常用</button></div>
+          </fieldset>
+        </section>
+        <section class="panel cuts">
+          <div class="line"><h2><svg><use href="#layers"/></svg>镜头列表</h2><button class="ghost" id="save"><svg><use href="#download"/></svg>导出计划</button></div>
+          <fieldset id="clip-picker" aria-label="选择录制镜头">
+            <div id="clip-tools" hidden>
+              <button class="ghost" id="clip-all">全选镜头</button>
+              <button class="ghost" id="clip-multi" title="仅选包含两次或更多击杀的镜头">只选 2K+</button>
+              <button class="plain" id="clip-invert">反选</button>
+              <button class="plain" id="clip-none">清空镜头</button>
+            </div>
+            <p id="count" role="status"></p>
+            <p id="clip-note" class="warn" hidden>合并后的镜头包含已取消的击杀，暂未勾选。请确认是否整段录制。</p>
+            <div id="clips"></div>
+          </fieldset>
+        </section>
+        <section class="panel recording">
+          <h2>录制到本机</h2>
+          <p id="targets"></p>
+          <p>每位玩家单独输出。使用离线 CS2 录制，结束后恢复 CS:DM 配置。独立运行导出的 JSON 使用原速和 CS:DM 当前设置。</p>
+          <div id="path" aria-label="录像来源"></div>
+          <div class="line"><button class="ghost" id="export"><svg><use href="#download"/></svg>导出 CS:DM 配置</button><button id="record" class="primary">开始录制</button></div>
+          <p id="status" role="status"></p>
+        </section>
+      </div>
+      <section class="panel preview" id="preview">
+        <div class="line"><h2><svg><use href="#timeline"/></svg>单杀时间轴</h2><span class="caption">实时预览</span></div>
+        <div class="ruler">
+          <div id="playhead"><svg><use href="#scope"/></svg></div>
+          <div class="scale"></div>
+          <div class="segments"><div id="lead"></div><div id="tail"></div></div>
+          <div class="line times"><span id="left-time"></span><span id="right-time"></span></div>
+        </div>
+        <div class="metrics">
+          <div><small>单杀成片</small><strong id="seconds"></strong> 秒</div>
+          <div><small>覆盖 Tick</small><strong id="ticks"></strong> ticks</div>
+          <div><small>预计帧数</small><strong id="frames"></strong> 帧</div>
+        </div>
+        <div id="hint"></div>
+      </section>
+    </div>
+    <aside class="panel controls">
+      <div class="line"><h2><svg><use href="#tune"/></svg>录制设置</h2><button id="reset" class="plain"><svg><use href="#reset"/></svg>恢复默认</button></div>
+      <section class="favorites">
+        <div class="line"><h3><label for="id-input">常用 SteamID64</label></h3><button id="forget" class="plain" hidden>移除常用</button></div>
+        <form id="id-form" autocomplete="off"><fieldset id="id-editor" disabled>
+          <input id="id-input" placeholder="输入 17 位 ID，多个用逗号分隔" maxlength="2400" spellcheck="false">
+          <button class="ghost" id="match-ids">保存并匹配</button>
+        </fieldset></form>
+        <small id="id-message" role="status"></small>
+      </section>
+      <form id="settings" autocomplete="off">
+      <fieldset id="params" disabled>
+        <section class="version-mode">
+          <label>自动匹配 CS2 版本<input type="checkbox" name="autoVersion" role="switch" aria-describedby="version-mode-note"></label>
+          <small id="version-mode-note"></small>
+        </section>
+        <section>
+          <h3>镜头时长 <span>秒</span></h3>
+          <div class="pair">
+            <label for="before"><i></i>击杀前</label><label for="after"><i class="gold"></i>击杀后</label>
+            <div class="stepper"><button type="button" aria-label="减少击杀前时长">−</button><input id="before" name="beforeSeconds" type="number" min="0" max="3600" step="0.1" required><button type="button" aria-label="增加击杀前时长">+</button></div>
+            <div class="stepper"><button type="button" aria-label="减少击杀后时长">−</button><input id="after" name="afterSeconds" type="number" min="0" max="3600" step="0.1" required><button type="button" aria-label="增加击杀后时长">+</button></div>
+            <label class="wide" for="gap">连续杀人时间间隔</label>
+            <div class="stepper wide"><button type="button" aria-label="减少时间间隔">−</button><input id="gap" name="gapSeconds" type="number" min="0" max="3600" step="0.1" required><button type="button" aria-label="增加时间间隔">+</button></div>
+          </div>
+        </section>
+        <section>
+          <h3>视频参数</h3>
+          <div class="pair">
+            <label for="fps">帧率 · FPS</label><label for="tickrate">Demo Tick 率</label>
+            <div><select id="fps" aria-label="帧率"></select><input hidden aria-label="自定义帧率" name="framerate" type="number" min="1" max="1000" step="1" required></div>
+            <div><select id="tickrate" aria-label="Demo Tick 率"></select><input hidden aria-label="自定义 Tick 率" name="tickrate" type="number" min="0" max="512" step="1" required></div>
+            <label class="wide" for="speed">成片倍速 · 音画同步</label>
+            <select class="wide" id="speed" name="speed"><option value="0.25">0.25×　四分之一速</option><option value="0.5">0.5×　半速</option><option value="1">1×　原速</option><option value="2">2×　两倍速</option><option value="4">4×　四倍速</option></select>
+            <small class="wide" id="speed-note"></small>
+            <label class="wide" for="resolution">输出分辨率</label>
+            <select class="wide" id="resolution" name="resolution">
+              <option value="1280x720">1280 × 720　·　HD</option>
+              <option value="1920x1080">1920 × 1080　·　Full HD</option>
+              <option value="2560x1440">2560 × 1440　·　QHD</option>
+              <option value="3840x2160">3840 × 2160　·　4K UHD</option>
+              <option value="1280x960">1280 × 960　·　4:3</option>
+              <option value="1440x1080">1440 × 1080　·　4:3</option>
+            </select>
+          </div>
+          <small id="rate-note"></small>
+        </section>
+        <section>
+          <h3>画面信息</h3>
+          <div class="feed-option">
+            <label>只显示录制玩家的击杀<input type="checkbox" name="roundKillFeed" role="switch" aria-describedby="feed-note"></label>
+            <small id="feed-note">隐藏其他 HUD。击杀提示在本回合内累计，换回合清空。多人录制时各自独立。</small>
+          </div>
+          <div class="switches">
+            <label>显示玩家信息<input type="checkbox" name="showPlayerInfo" role="switch"></label>
+            <label>附带 SteamID64<input type="checkbox" name="showPlayerSteamId" role="switch"></label>
+          </div>
+          <div id="badge-options">
+            <label for="badge-position">玩家信息位置</label>
+            <select id="badge-position" name="playerInfoPosition">
+              <option value="bottom-left">左下角</option>
+              <option value="bottom-right">右下角</option>
+              <option value="top-left">左上角</option>
+            </select>
+            <div id="badge-preview" aria-label="玩家信息预览"><span id="badge-label"></span></div>
+            <small id="badge-note">显示当前录制玩家的昵称，位置与开关会自动保存。</small>
+          </div>
+        </section>
+        <section>
+          <h3>录制选项</h3>
+          <div class="switches">
+            <label>游戏声音<input type="checkbox" name="recordAudio" role="switch"></label>
+            <label>玩家语音<input type="checkbox" name="playerVoicesEnabled" role="switch"></label>
+            <label>X 光透视<input type="checkbox" name="showXRay" role="switch"></label>
+            <label>显示助攻<input type="checkbox" name="showAssists" role="switch"></label>
+            <label>隐藏其他 HUD<input type="checkbox" name="showOnlyDeathNotices" role="switch"></label>
+            <label>合并输出<input type="checkbox" name="concatenateSequences" role="switch"></label>
+          </div>
+        </section>
+      </fieldset>
+      </form>
+      <div id="warning" role="alert"></div>
+      <details class="storage"><summary><svg><use href="#disk"/></svg><span id="saved" role="status">读取配置中…</span></summary><div id="location"></div></details>
+    </aside>
+  </div>
+  <footer class="line"><span>CS DEMO STUDIO　/　0.9.0</span><a href="https://github.com/advancedfx/advancedfx/wiki/Old-HLAE-versions-for-specific-CS2-versions" target="_blank" rel="noopener">HLAE 历史版本兼容表 ↗</a></footer>
+</main>
+<script src="plan.js"></script><script src="app.js"></script><script src="players.js"></script><script src="runtime.js"></script><script src="import.js"></script><script src="settings.js"></script><script src="hlae.js"></script>
+</body></html>

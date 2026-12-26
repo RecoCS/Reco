@@ -1,0 +1,19 @@
+{
+  "manifest_version": 3,
+  "name": "CS Demo Studio · 击杀剪辑",
+  "version": "0.9.0",
+  "action": {
+    "default_title": "打开 CS Demo Studio"
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "permissions": [
+    "nativeMessaging",
+    "alarms"
+  ],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"
+  },
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA25FKJnKN+MdENJ46eBdJYSeX7WSrZACfw9TINQszufVQ1tGajGQkgpEaFFdixFCug6rYooCqkAY56Q3BzFphrIZIO0DfKjaSx8nAQ/DKCPSGde8+AOL975+N1KNgcAUL46IRDxn9YB4VkQUwOY4xtd30x4uug/Psm6EW6DSjFl/3+A1f9x1pWVBwUWAqX398BYNvtjAcXT0zNJT8k61tBUaVPQbZ4e2LjsR4G+yc9b0VhqsZOi7Cytf8Xi9v6O5dDPuQrpU9b/Xljz33S1ReS5RlWBeitQsgVlOulOUief3BpIdZjkRRqi9LhUz6kHAdLcgxpvoGJ/tBjawxN8Yh0QIDAQAB"
+}

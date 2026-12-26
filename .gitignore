@@ -1,0 +1,35 @@
+# Machine-local configuration and signing keys
+/bridge/host.json
+/bridge/csdm.txt
+*.pem
+*.key
+*.pfx
+.env*
+recording.json*
+# Generated files
+*.exe
+*.dll
+*.pdb
+*.crx
+*.zip
+*.log
+*.dem
+*.dem.info
+*.bz2
+*.mp4
+*.mkv
+*.mov
+*.wav
+*.plan.json
+*.csdm.json
+*.csdm.zip
+node_modules/
+.vs/
+.vscode/
+/release/
+# Other local checkouts
+/advancedfx/
+/auto-highlights/
+/cs-demo-manager/
+/cs2-demo-upgrade/
+/demoparser/
