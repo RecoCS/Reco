@@ -255,6 +255,25 @@
           </div>
           <p id="status" role="status"></p>
         </section>
+        <section class="pov">
+          <h3><label for="pov-mode">录制视角</label><span id="pov-state"></span></h3>
+          <select id="pov-mode" name="povMode" aria-describedby="pov-note">
+            <option value="auto">自动 · 优先原生第一人称观战</option>
+            <option value="fixed">固定 POV · 实验性</option>
+            <option value="mod">增强 POV · WangChuDi</option>
+            <option value="spectator">第一人称观战</option>
+          </select>
+          <small id="pov-note" role="status"></small>
+          <div id="pov-options" class="pair">
+            <label class="wide" for="pov-hud">玩家 HUD</label>
+            <select class="wide" name="povHud" id="pov-hud">
+              <option value="center">底部状态 · 玩家 / 武器 / 血量 / 护甲</option>
+              <option value="hidden">隐藏 HUD</option>
+              <option value="full">完整 HUD</option>
+            </select>
+            <label class="wide">阵亡时结束镜头<input type="checkbox" name="povStopAtDeath" role="switch"></label>
+          </div>
+        </section>
         <section class="version-mode">
           <label>自动匹配 CS2 版本<input type="checkbox" name="autoVersion" role="switch" aria-describedby="version-mode-note"></label>
           <small id="version-mode-note"></small>
@@ -352,6 +371,7 @@
             <label>显示玩家信息<input type="checkbox" name="showPlayerInfo" role="switch"></label>
             <label>附带 SteamID64<input type="checkbox" name="showPlayerSteamId" role="switch"></label>
           </div>
+          <small id="pov-card-note" hidden>由 CS2 显示原生玩家信息。</small>
           <div id="badge-options">
             <label for="badge-position">玩家信息位置</label>
             <select id="badge-position" name="playerInfoPosition">

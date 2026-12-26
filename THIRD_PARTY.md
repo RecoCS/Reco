@@ -12,7 +12,10 @@
 
 - [CS Demo Manager](https://github.com/akiver/cs-demo-manager) 提供分析器、CLI 与回放插件。
 - [HLAE](https://github.com/advancedfx/advancedfx) 提供游戏回放采集能力。
+- [WangChuDi 的 POV 分支](https://github.com/WangChuDi/advancedfx/blob/9d808505d42a7c1383c8a071fe14283b6bc81c57/README.zh-CN.md) 提供增强视角。可选安装脚本从[作者的发行页](https://github.com/WangChuDi/advancedfx/releases/tag/prerelease-120-9d808505d42a7c1383c8a071fe14283b6bc81c57)下载组合 DLL 和许可证，对应源码见该发行页的 source.zip。组合 DLL 使用 AGPL-3.0-only，Reco 安装包不包含该 DLL。
 - [FFmpeg](https://ffmpeg.org/) 用于编码、裁切与变速。
+- [S2DVR-DemoTools](https://github.com/jhohen217/S2DVR-DemoTools/releases/tag/v1.11.0) 用于转换与校验旧 Demo。
+- [DepotDownloader](https://github.com/SteamRE/DepotDownloader/releases/tag/DepotDownloader_3.4.0) 用于按已收录的清单下载历史版本。
 - 离线版 CS2 可由用户提供，或通过独立 SteamCMD 下载。录制时不会切换 Steam 主客户端的游戏分支。
 
 分享包未附带这些外部应用、游戏文件、Steam DLL 或字体。各自的许可与使用条件由其发布方提供。项目自身尚未指定开源许可证。

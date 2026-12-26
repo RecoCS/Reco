@@ -46,9 +46,14 @@ partial class Host {
             return prefix+Component(demo,"Demo",Math.Max(1,Math.Min(100,234-Folder.Length-prefix.Length)));
         }
 
-        static void Transfer(string source,string target) {
+        static void Transfer(string source,string target,Action<string> progress) {
+            bool copied=false;
+            RecordingRetry.Run("输出 "+Path.GetFileName(target),attempt=>copied=MoveOrCopy(source,target),progress);
+            if(copied)RecordingRetry.Run("清理已输出的临时文件",attempt=>File.Delete(source),progress);
+        }
+        static bool MoveOrCopy(string source,string target) {
             if(String.Equals(Path.GetPathRoot(source),Path.GetPathRoot(target),StringComparison.OrdinalIgnoreCase)){
-                try{File.Move(source,target);return;}
+                try{File.Move(source,target);return false;}
                 catch(IOException){if(!File.Exists(source)||File.Exists(target))throw;}
             }
             string part=Path.Combine(Path.GetDirectoryName(target),".reco-"+Guid.NewGuid().ToString("N")+".part");
@@ -58,19 +63,19 @@ partial class Host {
             }finally{
                 if(File.Exists(part))File.Delete(part);
             }
-            File.Delete(source);
+            return true;
         }
-        internal void Publish(string dir,int index,string video,string alpha) {
+        internal void Publish(string dir,int index,string video,string alpha,Action<string> progress=null) {
             string videoStem=video==null?null:Stem(index,false);
             string alphaStem=alpha==null?null:Stem(index,true);
-            Directory.CreateDirectory(Folder);
+            RecordingRetry.Run("创建视频目录",attempt=>Directory.CreateDirectory(Folder),progress);
             for(int attempt=1;;attempt++){
                 string suffix=attempt==1?"":"_"+attempt;
                 string targetVideo=videoStem==null?null:Path.Combine(Folder,videoStem+suffix+Path.GetExtension(video));
                 string targetAlpha=alphaStem==null?null:Path.Combine(Folder,alphaStem+suffix+Path.GetExtension(alpha));
                 if(Exists(targetVideo)||Exists(targetAlpha))continue;
-                if(targetVideo!=null)Transfer(Path.Combine(dir,video),targetVideo);
-                if(targetAlpha!=null)Transfer(Path.Combine(dir,alpha),targetAlpha);
+                if(targetVideo!=null)Transfer(Path.Combine(dir,video),targetVideo,progress);
+                if(targetAlpha!=null)Transfer(Path.Combine(dir,alpha),targetAlpha,progress);
                 return;
             }
         }

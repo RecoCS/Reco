@@ -92,6 +92,12 @@ partial class Host {
          string folder=Value(cfg,"folder") as string;
          if(operation=="installOffline")InstallOffline(protocol,automatic,target,folder);
          else ImportSteamDepots(protocol,automatic,target,folder,Value(cfg,"commonManifest") as string,Value(cfg,"windowsManifest") as string);
+         if(target==13992){
+           Progress("正在核对 HLAE 2.155.1 与 CS:DM 播放插件");
+           try{Resolve(protocol,true,automatic,target);}
+           catch(IOException e){Progress("离线版已安装，HLAE 准备失败 · "+e.Message);}
+           catch(System.Net.WebException e){Progress("离线版已安装，HLAE 下载失败 · "+e.Message);}
+         }
          Send(new {state="profile",profile=Resolve(protocol,false,automatic)});
        } else if(updating) {
          var root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),".csdm");
@@ -109,10 +115,23 @@ partial class Host {
    if(exe==null)throw new FileNotFoundException("未找到 CS Demo Manager，可用 install.ps1 -Exe 指定程序路径");
    return exe;
  }
+ static string recordingLog;
+ static void LogRecording(string text){
+   if(recordingLog==null)return;
+   try{
+     File.AppendAllText(recordingLog,DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss")+"  "+
+       text.Replace('\r',' ').Replace('\n',' ')+Environment.NewLine,new UTF8Encoding(false));
+   }catch(IOException){}catch(UnauthorizedAccessException){}
+ }
  static void Progress(string text){
+   LogRecording(text);
    try{Send(new {state="progress",message=text});}catch(IOException){}
  }
  static void RecordBatch(Dictionary<string,object> request){
+   try{
+     var logs=Directory.CreateDirectory(Path.Combine(Studio,"Logs"));
+     recordingLog=Path.Combine(logs.FullName,"recording-"+DateTime.Now.ToString("yyyyMMdd-HHmmss-fff")+".log");
+   }catch(IOException){}catch(UnauthorizedAccessException){}
    var jobs=(System.Collections.IList)request["jobs"];
    if(jobs.Count<1||jobs.Count>128)throw new InvalidDataException("录制人数不正确");
    string path=ValidDemo((string)((Dictionary<string,object>)jobs[0])["demoPath"]);
@@ -151,6 +170,7 @@ partial class Host {
          throw new IOException("CS2 或 Demo 版本已变化，已暂停录制");
        string folder=Record(job,path,live,demo,output);
        completed++;
+       LogRecording("已完成 "+completed+"/"+jobs.Count+" · "+folder);
        Send(new {state="recorded",completed=completed,folder=folder});
    }
  }
@@ -181,21 +201,30 @@ partial class Host {
        clip["endTick"]=Math.Min(Convert.ToInt32(demo["tickCount"]),Convert.ToInt32(clip["endTick"]));
      }
    cfg["sourceRate"]=demo["tickrate"];
+   // An already-open workbench may still request the deprecated drawn card.
+   if(true.Equals(Value(cfg,"studioPovCard")))cfg["studioPov"]="native";
+   if(Equals(Value(cfg,"studioPov"),"native")){
+     var encoding=Value(cfg,"studioEncoding") as Dictionary<string,object>;
+     if(encoding!=null)encoding["badge"]="";
+   }
    using(var capture=new RoundCapture(cfg,output,encoder)){
+     LogRecording(cfg["width"]+"×"+cfg["height"]+" · "+cfg["framerate"]+" FPS · "+capture.Root);
      CheckValve(profile.exe);
      capture.PrepareFeed();
      try {
        new DirectCapture(cfg,profile,encoder,capture.Root,demo,display,capture.AudioCodec()).Run(path);
      }catch(Exception ex){throw new IOException("HLAE 录制失败，请检查 "+capture.Root+"。"+ex.Message,ex);}
      Progress("正在处理镜头和画面图层，请保留临时目录");
-     capture.Finish();
+     capture.Finish(Progress);
      return capture.ResultFolder;
    }
  }
  [STAThread]
  static void Main(string[] args){
    try{Run(args);}catch(Exception e){
-     try{Send(new {state="error",message=e.Message});}catch(IOException){}
+     LogRecording("失败 · "+e.Message);
+     var log=File.Exists(recordingLog)?" · 日志 "+recordingLog:"";
+     try{Send(new {state="error",message=e.Message+log});}catch(IOException){}
    }
  }
 }

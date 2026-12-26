@@ -61,6 +61,9 @@ sealed class HlaeRelease {
     public static HlaeRelease Historical(Version version) {
         ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
         string tag="v"+version;
+        // Verified the official ZIP's detached signature with dtugend's key
+        // 824B99F860E1E2F5983BB920A6D25571F4C8B7B4 before pinning this hash.
+        if(tag=="v2.155.1")return new HlaeRelease(tag,"sha256:3b30dfaed060da438cb960549101141cf3a700b54365b58244a69093d21ff942");
         return FromAssets(tag,ReadText(Releases+"expanded_assets/"+tag));
     }
 

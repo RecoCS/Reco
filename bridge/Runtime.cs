@@ -156,10 +156,26 @@ partial class Host {
         return false;
     }
     internal class Profile {
+        public bool povFixed,povMod;
         public int protocol,gameProtocol;
         public string demoGame,game,exe,plugin,hlae,hlaeExe,installed,folder,message,downloadRoot;
         public string commonManifest,windowsManifest,hlaeManualFolder;
-        public bool ready,estimated,alternative,canInstall,canUseSteam,steam,downloadRootAvailable;
+        public bool ready,estimated,alternative,canInstall,canDownloadDepots,canUseSteam,steam,downloadRootAvailable;
+    }
+    static readonly string PovRoot=Path.Combine(Studio,"POV","hlae-9d808505d42a");
+    static void DetectPov(Profile profile){
+        if(!profile.ready||profile.protocol!=14202||profile.gameProtocol!=14202||profile.hlae!="2.194.0")return;
+        try{
+            string client=Path.GetFullPath(Path.Combine(Path.GetDirectoryName(profile.exe),@"..\..\csgo\bin\win64\client.dll"));
+            if(HashFile(client)!="edbc26e5cc465fd161cd5cd6f83c2ad2e6b549adc82b198431d2df671108c1df")return;
+            if(profile.hlaeExe!=null)
+                profile.povFixed=HashFile(Path.Combine(Path.GetDirectoryName(profile.hlaeExe),@"x64\AfxHookSource2.dll"))==
+                    "768d7b55ca3257ac7e08e9093a867a04ad30882238d0ca705bae98e5c65d2918";
+            profile.povMod=File.Exists(Path.Combine(PovRoot,@"resources\AfxHookSource2\snippets\mirv_script_voice.js"))&&
+                HashFile(Path.Combine(PovRoot,"HLAE.exe"))=="da33331ed2470cb0466e72da440d1d27f677381122540218f03a84f9b1457bd0"&&
+                HashFile(Path.Combine(PovRoot,@"x64\AfxHookSource2.dll"))=="b84654f847189720acbc436c6ee4d9817024875672835a4ef9fb369e05f56301";
+            profile.povFixed|=profile.povMod;
+        }catch(IOException){}catch(UnauthorizedAccessException){}
     }
     static string FindGame(int p,HashSet<string> found,string downloadRoot,string[] libraries){
         var seen=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -202,7 +218,7 @@ partial class Host {
         return target>=14153&&target<14167?"2.190.2":pin;
     }
     static bool ManualHlae(int protocol){
-        return protocol==13992||protocol==14030;
+        return protocol==14030;
     }
     static bool HasPlugin(string plugins,string plugin){
         return File.Exists(Path.Combine(plugins,plugin=="latest"?"server.dll":"server_"+plugin+".dll"));
@@ -257,7 +273,8 @@ partial class Host {
         DepotManifests.TryGetValue(target,out depots);
         var result=new Profile{protocol=protocol,gameProtocol=target,demoGame=demoGame,alternative=target!=protocol,
             game=game,exe=exe,plugin=plugin,steam=steam,downloadRoot=downloadRoot,downloadRootAvailable=rootAvailable,
-            canInstall=!steam&&exe==null&&Array.IndexOf(Branches,target)>=0,
+            canInstall=!steam&&exe==null&&(Array.IndexOf(Branches,target)>=0||depots!=null),
+            canDownloadDepots=!steam&&exe==null&&depots!=null,
             canUseSteam=steamAvailable,
             installed=String.Join("、",found),folder=Path.Combine(downloadRoot??Games,game),
             hlae=pin??Convert.ToString(local),estimated=manualHlae||(target>=14153&&target<=14167)||target==14181||pin==null,
@@ -267,8 +284,8 @@ partial class Host {
         string pluginMessage=manager==null?"录制需要安装 CS Demo Manager":"CS:DM 缺少所需播放插件，请更新 CS Demo Manager";
         if(exe==null){
             result.message=steam?"Steam 正式版与当前 Demo 不同版或仍在更新，请重新检测":
-                "未找到离线 CS2 "+game+(result.canInstall?"，可下载离线版":
-                    steamAvailable?"，可使用 Steam 版":depots!=null?"，可通过 Steam 控制台下载":
+                "未找到离线 CS2 "+game+(result.canDownloadDepots?"，可自动下载并安装历史版":result.canInstall?"，可下载离线版":
+                    steamAvailable?"，可使用 Steam 版":
                     "。可查 SteamDB 历史清单，或选择已有离线版");
             if(!pluginAvailable)result.message+="。"+pluginMessage;
         }
@@ -280,6 +297,7 @@ partial class Host {
             result.message=(steam?"使用 Steam 正式版 CS2 ":result.alternative?"候选 CS2 ":"已匹配离线 CS2 ")+game+
                 (result.alternative?" · 需试播":" · 同版")+(available?"":"，首次录制将下载并校验 HLAE "+pin);
         }
+        DetectPov(result);
         return result;
     }
     static bool SelectGame(int protocol,bool automatic,string[] args){

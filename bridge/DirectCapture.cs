@@ -18,6 +18,8 @@ partial class Host {
         readonly Row config,ff;
         readonly int slot,rate,limit;
         readonly string display,audioCodec;
+        readonly string pov;
+        readonly string povHud;
         readonly Profile profile;
         readonly List<string> takes=new List<string>();
         internal const int FirstPlaybackTick=96;
@@ -25,6 +27,12 @@ partial class Host {
         internal DirectCapture(Row config,Profile profile,string encoder,string root,Row demo,string display,string audioCodec="-c:a aac -b:a 256k") {
             this.config=config;
             this.profile=profile;
+            pov=(Value(config,"studioPov") as string)??"spectator";
+            if(pov!="native"&&pov!="spectator"&&pov!="fixed"&&pov!="mod")throw new InvalidDataException("未知 POV 模式");
+            if((pov=="fixed"&&!profile.povFixed)||(pov=="mod"&&!profile.povMod))
+                throw new InvalidDataException("当前 CS2 或 HLAE 构建不支持所选 POV，请重新检测版本");
+            povHud=Value(config,"studioPovHud") as string??"center";
+            if(povHud!="center"&&povHud!="hidden"&&povHud!="full")throw new InvalidDataException("POV HUD 设置无效");
             this.encoder=encoder;
             this.root=root;
             this.display=display;
@@ -32,6 +40,7 @@ partial class Host {
             output=Path.Combine(root,"recording");
             ff=(Row)config["ffmpegSettings"];
             var id=config["outputFileName"] as string;
+            if(!Regex.IsMatch(id??"",@"\A[1-9][0-9]{16}\z"))throw new InvalidDataException("POV 玩家 SteamID64 无效");
             Row player=Value((Row)demo["players"],id) as Row;
             object userId=Value(player,"userId");
             int index;
@@ -63,7 +72,8 @@ partial class Host {
                     "cl_hud_telemetry_ping_show 0","cl_trueview_show_status 0","r_show_build_info 0",
                     "mirv_streams record screen enabled 1","mirv_deathmsg clear","mirv_deathmsg filter clear"})
                     add(setup,cmd);
-                add(setup,"cl_draw_only_deathnotices "+Flag(sequence,"showOnlyDeathNotices"));
+                int hideHud=pov=="spectator"?Flag(sequence,"showOnlyDeathNotices"):povHud=="hidden"?1:0;
+                add(setup,"cl_draw_only_deathnotices "+hideHud);
                 add(setup,"spec_show_xray "+Flag(sequence,"showXRay"));
                 add(setup,"mp_display_kill_assists "+Flag(sequence,"showAssists"));
                 int voices=true.Equals(sequence["playerVoicesEnabled"])?-1:0;
@@ -76,8 +86,10 @@ partial class Host {
                     (string)ff["outputParameters"]+" {QUOTE}"+take+"\\\\video."+format+"{QUOTE}\"");
                 add(setup,"mirv_streams record screen settings "+preset);
                 add(setup,"mirv_streams record fps "+Convert.ToDouble(config["framerate"]).ToString(CultureInfo.InvariantCulture));
-                foreach(string cmd in ((string)sequence["cfg"]).Split(new[]{'\n'},StringSplitOptions.RemoveEmptyEntries))
+                foreach(string cmd in ((string)sequence["cfg"]).Split(new[]{'\n'},StringSplitOptions.RemoveEmptyEntries)){
+                    if(pov!="spectator"&&cmd.StartsWith("cl_draw_only_deathnotices ",StringComparison.Ordinal))continue;
                     add(setup,cmd);
+                }
                 var players=(IList)sequence["playersOptions"];
                 if(players.Count>0){
                     add(setup,"mirv_deathmsg filter add block=1");
@@ -86,11 +98,51 @@ partial class Host {
                             add(setup,"mirv_deathmsg filter add attackerMatch=x"+(string)option["steamId"]+
                                 " attackerIsLocal="+Flag(option,"highlightKill")+" block=0");
                 }
+                if(pov!="spectator"){
+                    add(setup,"spec_show_xray 0");
+                    if(povHud=="center"){
+                        // Keep the native health/armor/ammo panel alive. Hide
+                        // the surrounding panels again after each demo seek.
+                        add(setup,"cl_drawhud_force_radar -1");
+                        foreach(string panel in new[]{"HudRadar","HudTeamCounter","HudMoney","HudWeaponSelection",
+                            "HudHintText","HudAlerts","HudChat","HudGameIcons"}){
+                            add(setup,"mirv_panorama panelStyle panelId="+panel+" opacity=0");
+                            add(setup,"mirv_panorama panelStyle panelClassName=CSGO"+panel+" opacity=0");
+                        }
+                    }
+                }
+                if(pov=="native"){
+                    add(setup,"cl_force_spec_hud_color_to_team 0");
+                    add(setup,"cl_hud_color 0");
+                    add(setup,"cl_teammate_colors_show 0");
+                    // Use the actual CS2 spectator HUD. Select before capture so
+                    // the first frame after a seek already has the right target.
+                    int lockTick=Math.Max(setup,start-16);
+                    add(lockTick,"spec_mode 1");
+                    add(lockTick,"spec_player "+slot);
+                    if(false.Equals(Value(config,"studioNativeInfo"))){
+                        add(lockTick,"mirv_panorama panelStyle panelId=jsHudSpecplayer__Bg opacity=0");
+                        add(lockTick,"mirv_panorama panelStyle panelId=HudSpecplayer__Avatar opacity=0");
+                    }
+                }
+                if(pov=="mod"){
+                    int lockTick=Math.Max(setup,start-16);
+                    add(lockTick,"spec_mode 1");
+                    add(lockTick,"spec_player "+slot);
+                    int enable=Math.Max(lockTick,start-8);
+                    add(enable,"mirv_pov_mod 1");
+                    add(enable,"mirv_pov_mod_chat 0");
+                    add(enable,"mirv_pov_mod_voice "+(voices==0?"off":"team"));
+                    if(voices==0)add(enable,"tv_listen_voice_indices 0");
+                }
                 if(start-4>setup)add(start-4,"pause_playback");
-                add(start,"spec_mode 1");
-                add(start,"spec_player "+slot);
+                if(pov=="spectator"||pov=="native"){
+                    add(start,"spec_mode 1");
+                    add(start,"spec_player "+slot);
+                }else if(povHud=="hidden")add(start,"cl_draw_only_deathnotices 1");
                 add(start,"mirv_streams record start");
                 add(end,"mirv_streams record end");
+                if(pov=="mod")add(end,"mirv_pov_mod 0");
                 int advance=Math.Max(end,Math.Min(end+Math.Min(rate,32),limit-1));
                 add(advance,i==sequences.Count-1?"quit":"go_to_next_sequence");
                 schedule.Add(new {actions});
@@ -152,6 +204,9 @@ partial class Host {
 
         internal void Run(string source) {
             CheckGameIdle();
+            if((pov=="fixed"||pov=="mod")&&profile.povMod)profile.hlaeExe=Path.Combine(PovRoot,"HLAE.exe");
+            Progress("录制视角 · "+(pov=="native"?"原生第一人称观战":pov=="fixed"?"固定 POV":pov=="mod"?"增强 POV":"第一人称观战")+
+                (pov=="spectator"?"":" · HUD "+povHud)+" · "+config["outputFileName"]+" · 观战位置 "+slot);
             var schedule=Schedule();
             if(root.IndexOfAny(new[]{';','"','\r','\n'})>=0)
                 throw new IOException("录制目录含游戏命令无法使用的字符");
@@ -175,7 +230,10 @@ partial class Host {
                     using(var configFile=new TemporaryFile(gameInfo,Encoding.UTF8.GetBytes(patched)))
                     using(var server=new TemporaryFile(Path.Combine(csgo,@"csdm\bin\server.dll"),File.ReadAllBytes(plugin)))
                     using(var ffmpegIni=new TemporaryFile(Path.Combine(Path.GetDirectoryName(profile.hlaeExe),@"ffmpeg\ffmpeg.ini"),settings)){
-                        Launch(demo);
+                        // Only retry a failed loader. Never replay a session after
+                        // attaching to CS2, including when the user closed the game.
+                        RecordingRetry.Run("启动 HLAE",attempt=>Launch(demo),Progress,
+                            error=>error is LoaderFailure);
                     }
                 }finally{
                     if(File.Exists(backup)&&File.ReadAllBytes(backup).SequenceEqual(original)&&
@@ -190,10 +248,19 @@ partial class Host {
             }
         }
 
-        void Launch(string demo) {
+        sealed class LoaderFailure : IOException {
+            internal LoaderFailure(string message):base(message){}
+        }
+        internal string GameArguments(string demo){
             string mode=display=="fullscreen"?"-fullscreen":display=="borderless"?"-sw -noborder":"-sw";
-            string gameArgs="-insecure -novid -width "+config["width"]+" -height "+config["height"]+
-                " "+mode+" +playdemo "+Arg(demo);
+            // mirv_pov is read at demo initialization. Never issue spec_player
+            // for a fixed POV and never treat slot 1 as the mod's on switch.
+            string select=pov=="fixed"?" +mirv_pov x"+config["outputFileName"]:pov=="mod"?" +mirv_pov -1":"";
+            return "-insecure -novid -width "+config["width"]+" -height "+config["height"]+
+                " "+mode+select+" +playdemo "+Arg(demo);
+        }
+        void Launch(string demo) {
+            string gameArgs=GameArguments(demo);
             var hlaeDir=Path.GetDirectoryName(profile.hlaeExe);
             var info=new ProcessStartInfo(profile.hlaeExe,"-customLoader -noGui -autoStart -noConfig -afxDisableSteamStorage"+
                 " -hookDllPath "+Arg(Path.Combine(hlaeDir,@"x64\AfxHookSource2.dll"))+
@@ -211,7 +278,7 @@ partial class Host {
                 var startup=Stopwatch.StartNew();
                 while(startup.Elapsed<TimeSpan.FromSeconds(90)){
                     if(loader.HasExited&&loader.ExitCode!=0)
-                        throw new IOException("HLAE 启动失败（"+loader.ExitCode+"）");
+                        throw new LoaderFailure("HLAE 启动失败（"+loader.ExitCode+"）");
                     foreach(var game in Process.GetProcessesByName("cs2")){
                         using(game){
                             if(!IsCaptureGame(game,launch))continue;
@@ -221,8 +288,8 @@ partial class Host {
                     }
                     Thread.Sleep(400);
                 }
-                if(!loader.HasExited)loader.Kill();
-                throw new IOException("HLAE 未启动选中的 CS2 客户端");
+                if(!loader.HasExited){loader.Kill();loader.WaitForExit(3000);}
+                throw new LoaderFailure("HLAE 未启动选中的 CS2 客户端");
             }
         }
 
@@ -268,8 +335,8 @@ partial class Host {
                     if(files.Length!=1)throw new IOException("第 "+(i+1)+" 个镜头缺少唯一的 HLAE 音轨");
                     audio=" -i "+Arg(files[0])+" -map 1:a:0 "+audioCodec;
                 }
-                RoundCapture.RunTool(encoder,output,"-hide_banner -v error -nostdin -n -i "+Arg(video)+audio+
-                    " -map 0:v:0 -c:v copy "+Arg(name));
+                RecordingRetry.Encode(encoder,output,"封装底片 "+(i+1)+"/"+sequences.Count,
+                    attempt=>"-i "+Arg(video)+audio+" -map 0:v:0 -c:v copy",name,Progress);
                 takes.Add(folder);
             }
             foreach(string take in takes)Directory.Delete(take,true);

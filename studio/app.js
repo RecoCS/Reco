@@ -10,6 +10,31 @@ function node(parent,tag,text){
   return el
 }
 function recalculate(){
+  const pov=resolvePov(settings.povMode,demo?.profile)
+  const active=pov==="native"||pov==="fixed"||pov==="mod"
+  const native=pov==="native"
+  const legacy=pov==="spectator"
+  $("badge-options").hidden=!legacy||!settings.showPlayerInfo
+  control("showPlayerSteamId").disabled=!legacy||!settings.showPlayerInfo
+  control("showPlayerSteamId").closest("label").hidden=!legacy
+  control("showPlayerInfo").disabled=!legacy&&(!native||settings.povHud==="hidden")
+  $("pov-card-note").hidden=legacy
+  $("pov-card-note").textContent=native?"玩家信息由 CS2 直接显示，头像、昵称和武器外观以游戏为准。":"要显示游戏原生玩家信息，请选择自动视角和底部状态。"
+  const matched=demo?.profile?.ready
+  $("pov-state").textContent=!matched?"等待匹配":native?"原生观战":active?(pov==="mod"?"增强 POV":"固定 POV"):pov?"观战":"不可用"
+  $("pov-options").hidden=settings.povMode==="spectator"
+  $("pov-note").classList.toggle("warn",!!matched&&!pov)
+  $("pov-note").textContent=!matched?"匹配客户端后显示实际视角。仅用于本机 Demo 回放。":
+    !pov?"此构建未检测到所选 POV。请检查配套模块或改选自动。":
+    !active?(settings.povMode==="auto"?"当前构建未验证底部 HUD，将使用第一人称观战。":"使用原有的第一人称观战镜头。"):
+    (native?"每个镜头开始前切到该玩家。":pov==="fixed"?"实验模式，部分 Demo 可能停留在出生点。":"跟随玩家视角，启用受击与声音反馈。")+
+    (settings.povHud==="full"?"显示完整游戏 HUD。":settings.povHud==="center"?
+      "保留正下方的状态栏，隐藏地图、计分板、金钱和武器栏。":"隐藏玩家状态栏，保留准星与击杀条设置。")
+  for(const key of ["showOnlyDeathNotices","showXRay"]){
+    control(key).disabled=active||settings.roundKillFeed
+    control(key).checked=active?key==="showOnlyDeathNotices"&&settings.povHud==="hidden":
+      settings.roundKillFeed?key==="showOnlyDeathNotices":settings[key]
+  }
   const {beforeSeconds:before,afterSeconds:after,framerate,resolution,tickrate}=settings
   const split=before/(before+after)*100
   const span=timing(settings,rate())
@@ -32,7 +57,7 @@ function recalculate(){
     tickrate?"按每秒 "+tickrate+" Tick 计算镜头位置。":demo?.detected?"已从 Demo 识别到每秒 "+demo.detected+" Tick。":"自动读取 Demo，无法识别时使用 64 Tick。"
   $("hint").textContent="同一玩家同一回合的击杀合为一个镜头，时长从首杀前到末杀后。"
   if(demo){
-    demo.clips=plan(demo.events,demo.limit,rate(),before,after,demo.rounds,demo.clutches)
+    demo.clips=plan(demo.events,demo.limit,rate(),before,after,demo.rounds,demo.clutches,active&&settings.povStopAtDeath)
     demo.players=playerStats(demo.roster,demo.clips)
     display()
   }
@@ -159,6 +184,8 @@ function recording(value){
 async function runJobs(record,preview=false){
   if(busy||importing||!selected.length||pendingIds())return
   const options=preview?previewSettings(settings):settings
+  const pov=resolvePov(options.povMode,demo.profile)
+  if(record&&!pov){$("status").textContent="此版本不支持所选 POV，已取消录制。";return}
   if(record&&(demo.checking||!demo.profile?.ready||(options.crosshairMode==="cfg"&&!options.crosshairCfg)||
     (options.roundKillFeed&&!options.feedComposite&&!options.feedKeepAlpha)))return
   const outputFolder=(preview&&settings.previewFolder)||settings.recordingFolder
@@ -168,7 +195,9 @@ async function runJobs(record,preview=false){
       (options.feedKeepAlpha?"同时保留每个镜头的透明击杀层。":""))
     :"输出每个镜头的底片与透明击杀层。"
   const captureInfo=options.roundKillFeed?"\n"+feedOutput+"击杀提示在本回合内累计。":""
-  const label=options.showPlayerInfo?(options.showPlayerSteamId?"昵称和 SteamID64":"昵称"):"关闭"
+  const nativeInfo=pov==="native"&&options.showPlayerInfo&&options.povHud!=="hidden"
+  const label=nativeInfo?"CS2 原生面板":pov==="spectator"&&options.showPlayerInfo?
+    (options.showPlayerSteamId?"昵称和 SteamID64":"昵称"):"关闭"
   if(record){
     const p=demo.profile
     const note=(p.alternative?"候选版本尚未验证实际播放兼容性。\n":"")+
@@ -177,7 +206,7 @@ async function runJobs(record,preview=false){
     const destination=outputFolder||demo.output||"系统视频目录"
     const previewSubfolder=preview&&!settings.previewFolder
     if(!confirm(note+(preview?"录制低分辨率预览":"正式录制")+"？请保持本页打开。\nDemo "+p.demoGame+
-      " → CS2 "+p.game+" · HLAE "+p.hlae+" · 插件 "+p.plugin+"\n"+options.resolution+" · "+options.framerate+
+      " → CS2 "+p.game+" · HLAE "+p.hlae+" · 插件 "+p.plugin+"\n视角 "+povNames[pov]+"\n"+options.resolution+" · "+options.framerate+
       " FPS"+(options.audioSampleRate&&options.recordAudio?" · "+options.audioSampleRate/1000+" kHz":"")+
       " · "+options.speed+"× · 玩家信息 "+label+"\n输出目录 "+destination+(previewSubfolder?"\\Preview":"")+captureInfo+"\n\n"+list))return
   }
@@ -201,10 +230,11 @@ async function runJobs(record,preview=false){
       expectedProtocol:Number(demo.header.network_protocol),
       outputFolder,previewSubfolder:preview&&!settings.previewFolder,
       steam:demo.profile.steam===true,steamExe:demo.profile.steam?demo.profile.exe:undefined,
-      jobs:jobs.map(job=>({...job.cfg,studioDisplay:options.gameDisplay,
+      jobs:jobs.map(job=>({...job.cfg,studioDisplay:options.gameDisplay,studioPov:pov,studioPovHud:options.povHud,
+        studioNativeInfo:nativeInfo,
         studioNames:captureNames(demo.original?.split(/[\\/]/).at(-1)||demo.name||filename,job.name,job.clips),
         ...(job.cuts?{roundCuts:job.cuts,sourceRate,speed:Number(options.speed),
-        studioEncoding:job.encoding,...(job.feed?{studioFeed:job.feed}:{})}:{})}))
+        studioEncoding:pov==="spectator"?job.encoding:{...job.encoding,badge:""},...(job.feed?{studioFeed:job.feed}:{})}:{})}))
     },msg=>{
       if(msg.state==="busy")throw Error(msg.message)
       if(msg.state==="progress")$("status").textContent=msg.message

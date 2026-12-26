@@ -2,6 +2,7 @@
 const DEFAULTS=Object.freeze({
   framerate:60, tickrate:0, resolution:"3840x2160",
   beforeSeconds:5, afterSeconds:5,
+  povMode:"auto",povHud:"center",povStopAtDeath:true,
   recordAudio:true, playerVoicesEnabled:false, showXRay:false, showAssists:true,
   showOnlyDeathNotices:true, roundKillFeed:true, concatenateSequences:false,
   showPlayerInfo:true, showPlayerSteamId:false, playerInfoPosition:"bottom-left", autoVersion:true,speed:"1",
@@ -11,6 +12,12 @@ const DEFAULTS=Object.freeze({
   crosshairMode:"purple", crosshairCfg:"", crosshairSize:3.5, crosshairThickness:1, crosshairGap:-0.5,
   crosshairColor:"#00ff00", crosshairAlpha:255, crosshairDot:false, crosshairOutline:false
 })
+function resolvePov(mode,profile){
+  if(mode==="auto")return profile?.povFixed?"native":"spectator"
+  if(mode==="fixed"&&profile?.povFixed||mode==="mod"&&profile?.povMod||mode==="spectator")return mode
+  return null
+}
+const povNames={native:"原生第一人称观战",fixed:"固定 POV · SteamID64",mod:"增强 POV · WangChuDi",spectator:"第一人称观战"}
 function previewSettings(settings){
   const [width,height]=settings.resolution.split("x").map(Number)
   return {...settings,resolution:width*3===height*4?"960x720":"1280x720",
@@ -124,7 +131,7 @@ function isEnemyKill(e){
   return !!id && id!=="0" && id!==e.user_steamid && !e.is_warmup_period &&
     (e.attacker_team_num==null || e.attacker_team_num!==e.user_team_num)
 }
-function plan(events,limit,rate=64,beforeSeconds=5,afterSeconds=5,rounds=[],clutches=[]){
+function plan(events,limit,rate=64,beforeSeconds=5,afterSeconds=5,rounds=[],clutches=[],stopAtDeath=false){
   const {before,after}=timing({beforeSeconds,afterSeconds},rate)
   const result=[], last=new Map()
   const bounds=(rounds||[]).filter(r=>Number.isInteger(r.start)).sort((a,b)=>a.start-b.start)
@@ -158,6 +165,17 @@ function plan(events,limit,rate=64,beforeSeconds=5,afterSeconds=5,rounds=[],clut
     c.kills.push({tick:e.tick,victim:e.user_name,weapon:e.weapon,headshot:e.headshot,from:xyz("attacker"),to:xyz("user")})
     sourceEvent.set(c.kills.at(-1),e)
     c.endTick=Math.min(end,e.tick+after)
+  }
+  if(stopAtDeath){
+    // A grenade can kill after its owner dies. Never trim a planned kill.
+    const deaths=new Map()
+    for(const e of events){
+      if(!isPlayerId(e.user_steamid)||e.is_warmup_period||e.event_name&&e.event_name!=="player_death")continue
+      if(!deaths.has(e.user_steamid))deaths.set(e.user_steamid,[])
+      deaths.get(e.user_steamid).push(e.tick)
+    }
+    for(const c of result)for(const tick of deaths.get(c.id)||[])
+      if(tick>c.kills.at(-1).tick&&tick<c.endTick)c.endTick=tick
   }
   return result.filter(c=>c.endTick>c.startTick)
 }

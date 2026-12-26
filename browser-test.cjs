@@ -194,6 +194,9 @@ const server=http.createServer((req,res)=>{
    const folder="versions/1.41.6.7",steamExe="steamapps/common/CS2/game/bin/win64/cs2.exe"
    let gameRequest,folderSelected=false,confirmDownload=false,downloadPrompt
    const gameActions=[]
+   showProfile({gameProtocol:13992,commonManifest:"6535426252465670104",windowsManifest:"1582393735542174870",canInstall:true,canDownloadDepots:true,game:"1.39.9.2",demoGame:"1.39.9.2",plugin:"14030"})
+   if($("game-install").hidden||!$("game-install").textContent.includes("自动安装")||
+      $("game-depot-help").hidden)return fail("historical installer with manual fallback")
    showProfile({gameProtocol:13992,game:"1.39.9.2",demoGame:"1.39.9.2",plugin:"14030",
      commonManifest:"6535426252465670104",windowsManifest:"1582393735542174870"})
    if(!$("game-install").hidden||$("game-depot-help").hidden||!$("game-depots").hidden)return fail("game-depot-help")
@@ -300,8 +303,13 @@ const server=http.createServer((req,res)=>{
    if(!previewButton.closest("aside")||previewButton.parentElement!==formalButton.parentElement||
      Math.abs(aRect.width-bRect.width)>.1||aRect.height!==bRect.height||aRect.top!==bRect.top||
      getComputedStyle(previewButton).backgroundColor===getComputedStyle(formalButton).backgroundColor)return fail("record-button-layout")
-   demo.profile={ready:true}
+   demo.profile={ready:true,povFixed:true}
+   settings.showPlayerInfo=true
+   recalculate()
+   if(!$("badge-options").hidden)return fail("native HUD controls")
    await runJobs(true,true)
+   if(command.jobs[0].studioPov!=="native"||command.jobs[0].studioPovHud!=="center"||
+     !command.jobs[0].studioNativeInfo||command.jobs[0].studioEncoding.badge)return fail("native POV preview")
    if(command.outputFolder!=="E:/Preview Export"||command.previewSubfolder||
      command.jobs[0].width!==1280||command.jobs[0].height!==720||command.jobs[0].framerate!==30||
      command.jobs[0].ffmpegSettings.videoContainer!=="mp4"||command.jobs[0].ffmpegSettings.audioBitrate!==96||
@@ -309,6 +317,7 @@ const server=http.createServer((req,res)=>{
      command.jobs[0].studioFeed.keepAlpha)return fail("preview-recording")
    demo.profile={ready:true}
    await runJobs(true)
+   if(command.jobs[0].studioPov!=="spectator")return fail("old client fallback")
    if(command.outputFolder!=="D:/Formal Export"||command.previewSubfolder||
      command.jobs[0].width!==3840||!command.jobs[0].studioFeed.keepAlpha)return fail("formal-recording")
    fetch("result?ok")

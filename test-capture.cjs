@@ -7,6 +7,18 @@ function run(exe,args){
 const ffmpeg=run(process.argv[2],["--ffmpeg"])
 const probe=path.join(path.dirname(ffmpeg),"ffprobe.exe")
 const id="76561198000000001"
+{
+  const folder=fs.mkdtempSync(path.join(os.tmpdir(),"reco-motion-"))
+  try{
+    for(const [source,result] of [["color=gray","static"],["testsrc2","motion"]]){
+      const video=path.join(folder,result+".mp4")
+      run(ffmpeg,["-v","error","-f","lavfi","-i",source+(result==="static"?":":"=")+"size=320x180:rate=30",
+        "-vf","drawbox=x=4:y=4:w=32:h=12:color=white:t=fill:enable=lt(t\\,1)","-t","3","-g","250","-c:v","libx264",video])
+      assert.equal(run(process.argv[2],["--motion",video]),result)
+    }
+    console.log("Static scene detection ignores moving HUD and checks long GOP footage")
+  }finally{fs.rmSync(folder,{recursive:true,force:true})}
+}
 const previewOnly=process.argv.includes("--preview-only")
 const namesOnly=process.argv.includes("--names-only")
 for(const [join,speed] of previewOnly||namesOnly?[]:[[false,1],[true,1],[false,.25],[true,.25],[false,.5],[false,2],[false,4]]){
@@ -100,7 +112,8 @@ for(const [composite,keepAlpha,redBorder,speed,format="mp4",preset="custom",prev
         function changedPixels(frame){
           const current=pixels(frame)
           let changed=0
-          for(let j=0;j<current.length;j+=3)
+          // Only inspect the feed area. Compression can change pixels in the lower player label.
+          for(let j=0;j<current.length/2;j+=3)
             if(Math.abs(current[j]-blank[j])+Math.abs(current[j+1]-blank[j+1])+Math.abs(current[j+2]-blank[j+2])>30)changed++
           return changed
         }
@@ -161,6 +174,16 @@ if(!previewOnly){
       "5k_1v3_R22_AK47_Mads_"+title+".mp4","5k_1v3_R22_AK47_Mads_Alpha_"+title+".mov"
     ].sort())
     console.log("Round videos and standalone alpha published directly inside the Demo folder")
+    const fixture=JSON.parse(fs.readFileSync(path.join(source,"fixture.json"),"utf8"))
+    fixture.concatenateSequences=true
+    fixture.studioFeed.composite=true
+    fixture.studioNames.demo="merged.dem"
+    fs.writeFileSync(path.join(source,"fixture.json"),JSON.stringify(fixture))
+    const merged=run(process.argv[2],["--capture",source])
+    const outputs=fs.readdirSync(merged)
+    assert.equal(outputs.filter(file=>file.endsWith(".mp4")).length,1)
+    assert.equal(outputs.filter(file=>file.endsWith(".mov")).length,2)
+    console.log("Merged video and separate alpha layers published together")
   }finally{
     fs.rmSync(source,{recursive:true,force:true})
   }

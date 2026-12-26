@@ -30,6 +30,7 @@ class TestUpdate {
             Assert(serializer.Serialize(RecordingSettings.Handle(root,null)).Contains("\"beforeSeconds\":2.5"), "reload decimal settings");
             Assert((bool)prefs["roundKillFeed"]&&(bool)prefs["showPlayerInfo"]&&!(bool)prefs["showPlayerSteamId"],"migrate HUD settings");
             Assert((bool)prefs["autoVersion"]&&(string)prefs["speed"]=="1","auto match and speed migration");
+            Assert((string)prefs["povMode"]=="auto"&&(string)prefs["povHud"]=="center"&&(bool)prefs["povStopAtDeath"],"POV migration preserves center HUD");
             prefs["speed"]="0.25";
             prefs["autoVersion"]=false;
             prefs["playerInfoPosition"]="bottom-right";

@@ -24,9 +24,11 @@ partial class Host {
         readonly int finalCrf;
         readonly int audioBitrate,audioSampleRate;
         readonly KillFeed feed;
+        readonly bool verifyMotion;
         readonly CaptureNames names;
         readonly bool join;
         readonly int fps;
+        Action<string> report;
         readonly double rate,speed,inputFps;
         internal readonly string Root;
         internal string ResultFolder { get; private set; }
@@ -59,7 +61,8 @@ partial class Host {
         internal void PrepareFeed(){
             if(feed==null)return;
             Progress("正在用 Purp1e 的网页渲染击杀条");
-            feed.Prepare();
+            RecordingRetry.Run("渲染击杀条",attempt=>feed.Prepare(),Progress,
+                error=>RecordingRetry.Transient(error)||error is OperationCanceledException);
         }
         public void Dispose(){if(feed!=null)feed.Dispose();}
         static void Check(bool ok){
@@ -82,6 +85,7 @@ partial class Host {
             }
         }
         internal RoundCapture(Row cfg,string output,string encoder){
+            verifyMotion=cfg.ContainsKey("studioPov");
             ffmpeg=encoder;
             if(!File.Exists(ffmpeg))throw new FileNotFoundException("找不到 CS:DM 的 FFmpeg，无法按回合切分镜头");
             player=(string)cfg["outputFileName"];
@@ -203,13 +207,16 @@ partial class Host {
             cfg.Remove("studioEncoding");
             cfg.Remove("studioNames");
         }
-        void Run(string directory,string args){
-            RunTool(ffmpeg,directory,"-nostdin -hide_banner -v error -n -filter_threads 2 -filter_complex_threads 2 "+args);
+        void Run(string directory,string args,string output){
+            Run(directory,attempt=>args,output);
+        }
+        void Run(string directory,Func<int,string> args,string output){
+            RecordingRetry.Encode(ffmpeg,directory,"FFmpeg · "+output,args,output,report);
         }
         internal static string RunTool(string exe,string directory,string args){
             var info=new ProcessStartInfo(exe,args){
                 WorkingDirectory=directory,UseShellExecute=false,CreateNoWindow=true,
-                RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true,
+                RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true,StandardOutputEncoding=Encoding.UTF8,
                 StandardErrorEncoding=Encoding.UTF8
             };
             using(var proc=Process.Start(info)){
@@ -217,7 +224,12 @@ partial class Host {
                 var output=proc.StandardOutput.ReadToEndAsync();
                 var error=proc.StandardError.ReadToEndAsync();
                 proc.WaitForExit();
-                if(proc.ExitCode!=0)throw new IOException(error.Result.Substring(0,Math.Min(360,error.Result.Length)));
+                if(proc.ExitCode!=0){
+                    var reason=error.Result.Trim();
+                    if(reason.Length==0)reason="进程退出码 "+proc.ExitCode;
+                    if(reason.Length>600)reason=reason.Substring(0,300)+" … "+reason.Substring(reason.Length-300);
+                    throw new IOException(reason);
+                }
                 return output.Result.Trim();
             }
         }
@@ -230,17 +242,27 @@ partial class Host {
             if(!Int64.TryParse(result,out frames)||frames<1)throw new IOException("无法读取镜头帧数 "+file);
             return frames;
         }
-        string FinalVideo() {
-            return (prores?" -c:v prores -profile:v "+(pixel=="yuv444p10le"?4:3):
-                " -c:v libx264 -preset fast -crf "+finalCrf+" -bf 0")+" -pix_fmt "+pixel;
+        internal static string VideoInput(int attempt,string name){
+            return "-threads:v "+(attempt==0?3:1)+" -i "+name;
         }
-        void CompositeClip(string dir,string name,string overlayInput,string output,long frames,bool sparse){
-            string filter=sparse?"[1:v]fps="+fps+"[feed];[0:v][feed]":"[0:v][1:v]";
-            filter+="overlay=alpha=straight:format="+overlayFormat+":eof_action=pass";
+        internal static string X264Limits(int attempt){
+            if(attempt==0)return " -threads:v 12 -rc-lookahead 16";
+            if(attempt==1)return " -threads:v 6 -rc-lookahead 8";
+            return " -threads:v 2 -rc-lookahead 0";
+        }
+        string FinalVideo(int attempt) {
+            return (prores?" -c:v prores -profile:v "+(pixel=="yuv444p10le"?4:3):
+                " -c:v libx264 -preset fast -crf "+finalCrf+" -bf 0"+X264Limits(attempt))+" -pix_fmt "+pixel;
+        }
+        void CompositeClip(string dir,string name,string overlayInput,string output,Part part,bool sparse){
+            long frames=part.Frames;
+            string inputs=" -threads:v 1"+(sparse?" -f concat -safe 0":"")+" -i "+overlayInput;
+            string filter=(sparse?"[1:v]fps="+fps+"[feed];[0:v][feed]":"[0:v][1:v]")+
+                "overlay=alpha=straight:format="+overlayFormat+":eof_action=pass";
             if(!String.IsNullOrEmpty(badge))filter+=","+badge;
-            Run(dir,"-i "+name+(sparse?" -f concat -safe 0":"")+" -i "+overlayInput+
+            Run(dir,attempt=>VideoInput(attempt,name)+inputs+
                 " -filter_complex \""+filter+"[v]\" -map \"[v]\" -map 0:a? -frames:v "+
-                frames+FinalVideo()+" -c:a copy "+output);
+                frames+FinalVideo(attempt)+" -c:a copy",output);
         }
         internal static void PublishDirectory(string source,string target) {
             Directory.CreateDirectory(Path.GetDirectoryName(target));
@@ -272,7 +294,46 @@ partial class Host {
                 }
             }
         }
-        internal void Finish(){
+        string FinalizeVideo(string dir,string file,string workFormat){
+            if(feed==null&&!String.IsNullOrEmpty(badge)){
+                var labeled="labeled-"+file;
+                Run(dir,attempt=>VideoInput(attempt,file)+" -map 0:v:0 -map 0:a? -vf "+badge+
+                    FinalVideo(attempt)+" -c:a copy -movflags +faststart",labeled);
+                RecordingRetry.Run("保存昵称图层",attempt=>File.Replace(Path.Combine(dir,labeled),Path.Combine(dir,file),null),report);
+            }
+            if(container==workFormat)return file;
+            var result=Path.ChangeExtension(file,container);
+            Run(dir,"-copyts -i "+file+" -map 0:v:0 -map 0:a? -c copy -avoid_negative_ts disabled",result);
+            File.Delete(Path.Combine(dir,file));
+            return result;
+        }
+        // Check the cropped game scene before adding the round feed. Sample
+        // keyframes first so healthy 4K clips need very little decoding.
+        internal static void CheckMotion(string encoder,string dir,string file,double seconds){
+            if(seconds<2)return;
+            for(int pass=0;pass<2;pass++){
+                string args="-nostdin -v error -threads:v 3 -filter_threads 1 "+
+                    (pass==0?"-skip_frame nokey ":"")+"-i "+DirectCapture.Arg(file)+
+                    " -an -vf \""+(pass==0?"":"fps=3,")+
+                    "crop=iw*0.7:ih*0.55,scale=96:54:flags=area,format=gray,tblend=all_mode=difference,"+
+                    "signalstats,metadata=mode=print:key=lavfi.signalstats.YAVG:file=-\" -f null NUL";
+                int count=0,moving=0;
+                foreach(string line in RunTool(encoder,dir,args).Split('\n')){
+                    const string key="lavfi.signalstats.YAVG=";
+                    double delta;
+                    if(!line.StartsWith(key,StringComparison.Ordinal)||
+                        !Double.TryParse(line.Substring(key.Length),NumberStyles.Float,CultureInfo.InvariantCulture,out delta))continue;
+                    count++;
+                    if(delta>0.5)moving++;
+                }
+                if(moving>=2||moving==1&&count<=2&&pass==0)return;
+                if(pass==1&&count>=2&&moving>0&&moving*12>=count)return;
+            }
+            throw new InvalidDataException("游戏画面几乎静止或有效帧不足，疑似未跟随玩家。已保留底片，请检查视角并使用原生第一人称观战重录。");
+        }
+        internal void Finish(Action<string> progress=null){
+            report=progress;
+            int current=0;
             try{
                 var dirs=Directory.GetDirectories(Root);
                 if(dirs.Length!=1||(File.GetAttributes(dirs[0])&FileAttributes.ReparsePoint)!=0)
@@ -287,23 +348,26 @@ partial class Host {
                         // Matroska AAC can start before the first video frame.
                         // Preserve that priming and use a frame-based video clock for the cuts.
                         Run(dir,"-copyts -i "+sources[i]+" -map 0:v:0 -map 0:a? -c copy -avoid_negative_ts disabled"+
-                            Retiming(inputFps)+" "+working);
+                            Retiming(inputFps),working);
                         workingSources[i]=working;
                     }
                 }
                 var clips=new List<string>();
                 var layers=new List<string>();
+                bool publishEach=names!=null&&!join;
                 for(int i=0;i<parts.Count;i++){
                     var part=parts[i];
+                    current=i+1;
+                    if(progress!=null)progress("正在处理镜头 "+current+"/"+parts.Count+" · tick "+part.Start+"–"+part.End);
                     string name="clip-"+(clips.Count+1).ToString("D3")+"-tick-"+part.Start+"-to-"+part.End+"."+workFormat;
                     string scale=speed==1?"":" -itsscale:v "+(1/speed).ToString(CultureInfo.InvariantCulture);
                     string codecs=speed==1?" -c copy":" -c:v copy"+Retiming()+Audio();
                     Run(dir,"-ss "+SourceTime(part.First)+scale+" -i "+workingSources[part.Sequence-1]+" -t "+Time(part.Frames)
-                        +" -map 0:v:0 -map 0:a?"+codecs+" "+name);
-                    if(new FileInfo(Path.Combine(dir,name)).Length<128)throw new IOException("镜头文件为空");
+                        +" -map 0:v:0 -map 0:a?"+codecs,name);
                     string layer=null;
+                    if(verifyMotion)CheckMotion(ffmpeg,dir,name,part.Frames/(double)fps);
                     if(feed!=null){
-                        part.Frames=CountFrames(dir,name);
+                        RecordingRetry.Run("读取帧数 · "+name,attempt=>part.Frames=CountFrames(dir,name),progress);
                         string alpha=Path.ChangeExtension(name,null)+"-alpha.mov";
                         if(feed.KeepAlpha){
                             feed.Render(i,part.Start,part.End,part.Frames,EventFrame,dir,alpha,Run);
@@ -311,16 +375,21 @@ partial class Host {
                         }
                         if(feed.Composite){
                             string composite="composite-"+name;
-                            if(feed.KeepAlpha)CompositeClip(dir,name,alpha,composite,part.Frames,false);
+                            if(feed.KeepAlpha)CompositeClip(dir,name,alpha,composite,part,false);
                             else feed.WithStates(i,part.Start,part.End,part.Frames,EventFrame,dir,
-                                manifest=>CompositeClip(dir,name,manifest,composite,part.Frames,true));
+                                manifest=>CompositeClip(dir,name,manifest,composite,part,true));
                             File.Delete(Path.Combine(dir,name));
                             name=composite;
                         }
                     }
                     clips.Add(name);
                     layers.Add(layer);
+                    if(publishEach){
+                        names.Publish(dir,i,FinalizeVideo(dir,name,workFormat),layer,progress);
+                        if(progress!=null)progress("已输出镜头 "+current+"/"+parts.Count+" · "+names.Folder);
+                    }
                 }
+                current=0;
                 if(join){
                     string list=Path.Combine(dir,"studio-clips.txt");
                     var lines=new List<string>();
@@ -332,43 +401,32 @@ partial class Host {
                     // The capture has no B frames. Ignore AAC packet rounding
                     // when calculating the frame times of the joined video.
                     var enc=speed==1?"-c copy":"-c:v copy "+AudioCodec();
-                    Run(dir,"-f concat -safe 1 -i studio-clips.txt "+enc+Retiming()+" "+player+"."+workFormat);
+                    Run(dir,"-f concat -safe 1 -i studio-clips.txt "+enc+Retiming(),player+"."+workFormat);
                     File.Delete(list);
                     foreach(var file in clips)File.Delete(Path.Combine(dir,file));
-                }
-                var outputs=join?new[]{player+"."+workFormat}:clips.ToArray();
-                if(feed==null&&!String.IsNullOrEmpty(badge)){
-
-                    foreach(var file in outputs){
-                        var labeled="labeled-"+file;
-                        Run(dir,"-i "+file+" -map 0:v:0 -map 0:a? -vf "+badge+
-                            FinalVideo()+" -c:a copy -movflags +faststart "+labeled);
-                        File.Replace(Path.Combine(dir,labeled),Path.Combine(dir,file),null);
+                    string result=FinalizeVideo(dir,player+"."+workFormat,workFormat);
+                    if(names!=null){
+                        names.Publish(dir,-1,result,null,progress);
+                        for(int i=0;i<layers.Count;i++)
+                            if(layers[i]!=null)names.Publish(dir,i,null,layers[i],progress);
                     }
+                }else if(!publishEach){
+                    foreach(var file in clips)FinalizeVideo(dir,file,workFormat);
                 }
-                if(container!=workFormat){
-                    foreach(var file in outputs){
-                        Run(dir,"-copyts -i "+file+" -map 0:v:0 -map 0:a? -c copy -avoid_negative_ts disabled "+
-                            Path.ChangeExtension(file,container));
-                        File.Delete(Path.Combine(dir,file));
-                    }
-                    foreach(var file in workingSources)File.Delete(Path.Combine(dir,file));
-                }
-                // Only the generated round intermediates in this new job are removed.
+                // Keep the source recordings until all named outputs have been published.
+                if(container!=workFormat)foreach(var file in workingSources)File.Delete(Path.Combine(dir,file));
                 foreach(var file in sources)File.Delete(Path.Combine(dir,file));
                 if(names==null){
                     if(destination!=Root)PublishDirectory(Root,destination);
                     ResultFolder=Path.Combine(destination,Path.GetFileName(dir));
                 }else{
-                    if(join)names.Publish(dir,-1,Path.ChangeExtension(outputs[0],container),null);
-                    for(int i=0;i<layers.Count;i++)
-                        if(!join||layers[i]!=null)names.Publish(dir,i,join?null:Path.ChangeExtension(outputs[i],container),layers[i]);
                     if(Directory.GetFileSystemEntries(dir).Length==0)Directory.Delete(dir);
                     if(Directory.GetFileSystemEntries(Root).Length==0)Directory.Delete(Root);
                     ResultFolder=destination;
                 }
             }catch(Exception ex){
-                throw new IOException("回合录像切分失败，请检查 "+Root+"。"+ex.Message,ex);
+                string step=current==0?"回合录像":"镜头 "+current+"/"+parts.Count;
+                throw new IOException(step+" 处理失败，请检查 "+Root+"。"+ex.Message,ex);
             }
         }
     }

@@ -58,6 +58,7 @@ partial class Host {
         string drive=Path.GetPathRoot(dir);
         if(drive==null||drive.Length!=3||drive[1]!=':')throw new IOException("请选择本机磁盘上的下载目录");
         if(SteamManaged(GameExe(dir)))throw new IOException("请选择 Steam 游戏库之外的目录");
+        if(dir.IndexOf('\"')>=0)throw new IOException("无效安装路径");
         for(var p=new DirectoryInfo(dir);p!=null;p=p.Parent)
             if(p.Exists&&InstallLink(p))throw new IOException("离线安装目录不能是链接");
     }
@@ -84,6 +85,8 @@ partial class Host {
     }
     static void CheckInstallFolder(string dir,string game){
         CheckOfflineLocation(dir);
+        if(Regex.IsMatch(Path.GetFullPath(dir),@"(?i)[\\/]steamapps[\\/]content([\\/]|$)"))
+            throw new IOException("请将下载目录设在 Steam 临时下载区之外");
         if(!Directory.Exists(dir))return;
         var marker=Path.Combine(dir,".installing");
         var pending=new Stack<DirectoryInfo>();
@@ -180,6 +183,11 @@ partial class Host {
         string dir=profile.folder;
         if(!String.Equals(dir,expectedFolder,StringComparison.OrdinalIgnoreCase))
             throw new IOException("下载目录已变化，请重新检测后确认下载");
+        string[] depots;
+        if(DepotManifests.TryGetValue(target,out depots)){
+            InstallKnownDepots(protocol,automatic,profile,depots);
+            return;
+        }
         CheckInstallFolder(dir,profile.game);
         if(new DriveInfo(Path.GetPathRoot(dir)).AvailableFreeSpace<90L*1024*1024*1024)
             throw new IOException("离线版安装盘请预留至少 90 GB 空间");

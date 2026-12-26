@@ -110,10 +110,9 @@ partial class Host {
                     {"prefixIcons",prefix},{"suffixIcons",suffix},{"redBorder",border}});
             }
             if(inputs.Count==0)return;
-            using(var renderer=new PurpleDeathNotice()){
-                var images=renderer.RenderRows(inputs);
-                for(int i=0;i<ordered.Count;i++)rendered.Add(ordered[i],images[i]);
-            }
+            List<Bitmap> images;
+            using(var renderer=new PurpleDeathNotice())images=renderer.RenderRows(inputs);
+            for(int i=0;i<ordered.Count;i++)rendered.Add(ordered[i],images[i]);
         }
         public void Dispose() {
             foreach(var image in rendered.Values)image.Dispose();
@@ -245,10 +244,10 @@ partial class Host {
         // Each PNG describes a feed state. The ffconcat timestamps expand those
         // states to the same frame clock as the trimmed camera footage.
         internal void Render(int index,int start,int end,long frames,Func<int,long> firstFrame,
-            string dir,string output,Action<string,string> run) {
+            string dir,string output,Action<string,string,string> run) {
             WithStates(index,start,end,frames,firstFrame,dir,manifest=>
-                run(dir,"-f concat -safe 0 -i "+manifest+" -vf fps="+fps+" -frames:v "+frames+
-                    " -c:v qtrle -pix_fmt argb "+output));
+                run(dir,"-threads:v 1 -f concat -safe 0 -i "+manifest+" -vf fps="+fps+" -frames:v "+frames+
+                    " -c:v qtrle -pix_fmt argb",output));
         }
         internal void WithStates(int index,int start,int end,long frames,Func<int,long> firstFrame,
             string dir,Action<string> use) {
@@ -269,10 +268,17 @@ partial class Host {
                     if(change>position){
                         last="state-"+(++image)+".png";
                         Draw(Path.Combine(work,last),notices,count);
-                        manifest.Add("file "+last);
-                        manifest.Add("option framerate "+fps);
-                        manifest.Add("duration "+((change-position)/(double)fps).ToString("0.000000000",CultureInfo.InvariantCulture));
-                        position=change;
+                        // The fps filter needs the next timestamp before emitting
+                        // a repeated state. A long gap can queue thousands of
+                        // decoded 4K frames on the other side of the overlay.
+                        // Reuse the PNG and bound the gap in frame units.
+                        while(position<change){
+                            long step=Math.Min(12L,change-position);
+                            manifest.Add("file "+last);
+                            manifest.Add("option framerate "+fps);
+                            manifest.Add("duration "+(step/(double)fps).ToString("0.000000000",CultureInfo.InvariantCulture));
+                            position+=step;
+                        }
                     }
                     while(count<notices.Count&&notices[count].Tick<end&&
                         firstFrame(notices[count].Tick-start)<=position)count++;

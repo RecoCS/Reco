@@ -27,8 +27,9 @@ function showProfile(p){
   $("runtime").dataset.ready=String(p.ready)
   $("game-status").textContent=p.message
   $("game-install").hidden=!p.canInstall
-  $("game-install").textContent="下载离线版 "+p.game
-  $("game-depot-help").hidden=!!(p.exe||p.canInstall||p.canUseSteam||p.steam)
+  $("game-install").textContent=(p.canDownloadDepots?"自动安装历史版 ":"下载离线版 ")+p.game
+  $("game-depot-help").hidden=!!(p.exe||p.canInstall&&!p.canDownloadDepots||p.canUseSteam||p.steam)
+  $("game-depot-help").textContent=p.canDownloadDepots?"手动下载 / 导入":"通过 Steam 下载历史版"
   if($("game-depot-help").hidden)hideDepotPanel()
   if($("game-depots").dataset.protocol!==String(p.gameProtocol)){
     resetDepotPanel()
@@ -50,6 +51,7 @@ function showProfile(p){
   $("game-pair").textContent="Demo "+p.demoGame+"　→　CS2 "+p.game+"　·　HLAE "+(p.hlae||"待检查")+(p.estimated?"（需试播）":"")+
     "　·　CS:DM 插件 "+(p.plugin==="latest"?"最新版":p.plugin)
   $("game-note").textContent=[
+    p.canDownloadDepots?"优先复用已完成的 Steam 下载。缺少文件时请用 Steam 手机应用扫码，助手将下载两个清单并校验版本和签名。":"",
     p.alternative?"候选版本未验证实际播放兼容性，关闭自动匹配可限定同版。":"",
     p.ready?(p.steam?"使用 Steam 库当前安装的正式版进行 Demo 回放。":"使用独立客户端。"):"",
     p.installed?"本机发现 "+p.installed+"。":"",
@@ -66,6 +68,8 @@ function showProfile(p){
 async function detectGame(action="resolveVersion",steam=demo?.profile?.steam===true,options={}){
   const item=demo
   if(!item||item.checking||busy)return
+  const beforePov=resolvePov(settings.povMode,item.profile)
+  const wasReady=!!item.profile?.ready
   const protocol=Number(item.header.network_protocol)
   const autoVersion=settings.autoVersion
   item.checking=true
@@ -104,6 +108,11 @@ async function detectGame(action="resolveVersion",steam=demo?.profile?.steam===t
   }finally{
     item.checking=false
     if(demo===item){
+      if(beforePov!==resolvePov(settings.povMode,item.profile)||wasReady!==!!item.profile?.ready){
+        const status=$("status").textContent
+        recalculate()
+        $("status").textContent=status
+      }
       $("game-details").hidden=!item.profile
       for(const id of gameButtons)$(id).disabled=false
       if(busy)recording(false)
@@ -161,6 +170,7 @@ $("game-install").onclick=async ()=>{
     if(demo!==item||!selected?.canInstall||!selected.downloadRootAvailable||selected.gameProtocol!==p.gameProtocol||busy)return
     p=selected
   }
-  if(confirm("下载离线 CS2 "+p.game+" 到以下目录？\n"+p.folder+"\n请预留 90 GB，下载时保持工作台打开。"))
+  const note=p.canDownloadDepots?"优先使用 Steam 已下载的文件，否则启动 DepotDownloader。请在新窗口扫码授权，预留 40 GB。":"请预留 90 GB。"
+  if(confirm("下载离线 CS2 "+p.game+" 到以下目录？\n"+p.folder+"\n"+note+"下载时保持工作台打开。"))
     return detectGame("installOffline",false)
 }

@@ -166,6 +166,12 @@ select+input:not([hidden]){margin-top:6px}
 #rate-note{display:block;margin-top:9px;font-size:12px}
 #rate-note.warn,#warning,.storage.warn{color:var(--warm)}
 .switches{gap:14px 25px}
+.pov #pov-mode{width:100%}
+.pov h3 label{font:inherit;color:inherit}
+.pov h3 #pov-state{color:var(--accent)}
+.pov #pov-options{margin-top:13px;gap:12px}
+.pov #pov-options label{justify-content:space-between;margin-top:0}
+.pov #pov-note{line-height:1.6}
 .feed-option{margin:0 0 17px;padding:12px 14px;border:1px solid var(--edge);border-radius:10px;background:var(--input)}
 .feed-option:has(input[name="roundKillFeed"]:checked){background:#102622;border-color:#29534b}
 .feed-option label{justify-content:space-between;font-weight:600;cursor:pointer;color:var(--text)}

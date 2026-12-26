@@ -9,6 +9,14 @@ global.postMessage=data=>{
   const {events,limit,header,detected}=data
   assert.equal(detected,64)
   const clips=plan(events,limit,detected,5,5,data.rounds,data.clutches)
+  assert.equal(resolvePov("auto",{povFixed:true}),"native")
+  assert.equal(resolvePov("auto",{}),"spectator")
+  assert.equal(resolvePov("mod",{}),null)
+  assert.equal(resolvePov("mod",{povMod:true}),"mod")
+  const povKills=[{attacker_steamid:"76561198000000003",user_steamid:"76561198000000001",tick:3759},
+    {attacker_steamid:"76561198000000002",user_steamid:"76561198000000003",tick:3821}]
+  assert.equal(plan(povKills,6000,64,5,5,[],[],true)[0].endTick,3821)
+  assert.equal(plan(povKills,6000,64,5,5,[],[],false)[0].endTick,4079)
   console.log(header.map_name,limit,events.length,clips.length,"round clips")
   assert(clips.length>0)
   assert.equal(data.roster.length,10)

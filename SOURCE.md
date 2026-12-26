@@ -30,6 +30,12 @@
 | bridge/Steam.cs | 校验 Valve 签名，通过 SteamCMD 按需安装独立客户端 |
 | bridge/HlaeRelease.cs、HlaeUpdater.cs | 查询发布信息、下载校验、安装与回滚 |
 | bridge/RoundCapture.cs | 基于 FFmpeg 的切分、音画同步变速、合并与输出 |
+| bridge/convert-demo.ps1 | 独立下载并校验 S2DVR，转换 Demo 并验证副本 |
+| bridge/DepotInstall.cs | 按固定清单复用 Steam 缓存或启动 DepotDownloader，校验并登记离线版本 |
+| bridge/RecordingRetry.cs | 录制步骤的重试判断、等待时间、FFmpeg 临时文件与成功后的输出 |
+| bridge/install-pov.ps1 | 从 WangChuDi 发行页下载并校验模块，在本机保存独立 HLAE 副本 |
+| bridge/DirectCapture.cs、bridge/RoundCapture.cs | 原生第一人称观战、游戏 HUD 筛选与合成前静止画面检查 |
+| studio/plan.js、bridge/Runtime.cs、bridge/DirectCapture.cs | 匹配 POV 构建，按阵亡 Tick 截断，加载前锁定 SteamID64 或加载后启用增强模式，逐镜头设置 Panorama HUD |
 | bridge/DirectCapture.cs | HLAE 启动、逐 Tick 的采集计划、音画封装 |
 | bridge/KillFeed.cs | 击杀条渲染及透明视频时间轴 |
 

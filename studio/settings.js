@@ -144,6 +144,7 @@ function changed(){
   if(settings.roundKillFeed){
     for(const name of ["showXRay","showAssists","showOnlyDeathNotices"])next[name]=settings[name]
   }
+  for(const name of ["showXRay","showOnlyDeathNotices"])if(control(name).disabled)next[name]=settings[name]
   if(keys.every(k=>next[k]===settings[k])){
     $("warning").textContent=""
     return

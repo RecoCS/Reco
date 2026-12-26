@@ -14,7 +14,8 @@ static class RecordingSettings {
         "feedRedBorder", "feedComposite", "feedKeepAlpha", "captureCrf", "finalCrf", "capturePreset", "chroma",
         "crosshairMode", "crosshairSize", "crosshairThickness", "crosshairGap", "crosshairColor",
         "crosshairAlpha", "crosshairDot", "crosshairOutline", "crosshairCfg",
-        "gameDisplay", "videoFormat", "encodingPreset", "previewFolder", "recordingFolder"
+        "gameDisplay", "videoFormat", "encodingPreset", "previewFolder", "recordingFolder",
+        "povMode","povHud","povStopAtDeath"
     };
     static readonly Dictionary<string,object> CaptureDefaults=new Dictionary<string,object>{
         {"feedRedBorder",true},{"feedComposite",true},{"feedKeepAlpha",false},{"captureCrf",4},{"finalCrf",8},
@@ -22,7 +23,8 @@ static class RecordingSettings {
         {"crosshairThickness",1},{"crosshairGap",-0.5m},{"crosshairColor","#00ff00"},{"crosshairAlpha",255},
         {"crosshairDot",false},{"crosshairOutline",false},{"crosshairCfg",""},
         {"gameDisplay","windowed"},{"videoFormat","auto"},{"encodingPreset","c1"},
-        {"previewFolder",""},{"recordingFolder",""}
+        {"previewFolder",""},{"recordingFolder",""},
+        {"povMode","auto"},{"povHud","center"},{"povStopAtDeath",true}
     };
     static readonly string[] Resolutions = {
         "1280x720", "1920x1080", "2560x1440", "3840x2160", "1280x960", "1440x1080"
@@ -85,6 +87,9 @@ static class RecordingSettings {
         foreach(var option in CaptureDefaults)
             if(option.Value is bool&&!(data[option.Key] is bool))throw new InvalidDataException(option.Key);
         Number(data,"captureCrf",0,51,true);
+        if(Array.IndexOf(new[]{"auto","fixed","mod","spectator"},data["povMode"] as string)<0||
+            Array.IndexOf(new[]{"center","hidden","full"},data["povHud"] as string)<0)
+            throw new InvalidDataException("POV 录制视角无效");
         Number(data,"finalCrf",0,51,true);
         Number(data,"crosshairSize",0,20,false);
         Number(data,"crosshairThickness",0,10,false);
