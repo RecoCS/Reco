@@ -35,15 +35,16 @@ partial class Host {
         using(var sha=SHA256.Create())
             return BitConverter.ToString(sha.ComputeHash(input)).Replace("-","").ToLowerInvariant();
     }
-    static string SafeDemoPath(string source){
+    static string SafeDemoPath(string source,bool converted=false){
         // CS:DM checks the entire playback path for Basic Latin characters.
         if(!Regex.IsMatch(source,@"[^\x20-\x7e]") && source.EndsWith(".dem") && source.Length<170)
             return source;
         string digest=HashFile(source);
-        string dir=Directory.CreateDirectory(Path.Combine(CacheDir().FullName,digest.Substring(0,16))).FullName;
+        string root=converted?Path.Combine(ConvertedRoot,"play"):CacheDir().FullName;
+        string dir=Directory.CreateDirectory(Path.Combine(root,digest.Substring(0,16))).FullName;
         string name=Path.GetFileNameWithoutExtension(source);
         if(!Regex.IsMatch(name,@"\A[a-zA-Z0-9_.-]{1,80}\z"))name="match";
-        string dest=Path.Combine(dir,name+".dem");
+        string dest=Path.Combine(dir,converted?"match-S2DVR-current.dem":name+".dem");
         if(!File.Exists(dest)){
             string tmp=Path.Combine(dir,Guid.NewGuid().ToString("N")+".part");
             try {
@@ -52,6 +53,7 @@ partial class Host {
                 File.Move(tmp,dest);
             } finally {if(File.Exists(tmp))File.Delete(tmp);}
         } else if(HashFile(dest)!=digest)throw new IOException("本地 Demo 副本校验失败，请检查 "+dest);
+        if(converted)File.WriteAllText(dest+".sha256",digest);
         return dest;
     }
     static string VideoFolder(string path){
@@ -118,8 +120,21 @@ partial class Host {
             if(temp.GetFileSystemInfos().Length==0)temp.Delete();
         }
     }
-    internal static void AnalyzeDemo(string path,Action<object> report) {
-            var data=ReadAnalyzedDemo(path);
+    internal static void AnalyzeDemo(string path,Action<object> report,string importName=null) {
+            string original=path,conversion;
+            try{path=UpgradeDemo(original,importName??Path.GetFileName(original),report,out conversion);}
+            catch(Exception error){
+                conversion="转换失败，使用原片 · "+error.Message;
+                path=original;
+            }
+            Row data;
+            try{data=ReadAnalyzedDemo(path);}
+            catch(InvalidDataException){
+                if(path==original)throw;
+                path=original;
+                conversion="CS:DM 无法解析转换副本，已回退原片";
+                data=ReadAnalyzedDemo(path);
+            }
             var roster=new List<object>();
             foreach(var item in (Row)data["players"]){
                 var p=(Row)item.Value;
@@ -165,14 +180,15 @@ partial class Host {
                 });
                 if(events.Count==200){report(new {state="events",events=events.ToArray()});events.Clear();}
             }
-            var playback=SafeDemoPath(path);
-            report(new {state="ready",path=playback,original=path,output=VideoFolder(playback),name=Path.GetFileName(path),roster=roster,events=events,
+            bool upgraded=path!=original||VerifiedConversion(path);
+            var playback=SafeDemoPath(path,upgraded);
+            report(new {state="ready",path=playback,original=original,conversion=conversion,converted=upgraded,convertedFile=upgraded?path:null,output=VideoFolder(playback),name=Path.GetFileName(original),roster=roster,events=events,
                 header=header,rounds=rounds,clutches=clutches,limit=data["tickCount"],detected=data["tickrate"]});
     }
 
     // A browser drop provides bytes but no original Windows path. Store one
     // local, content-addressed copy for analysis, export and recording.
-    static void CacheDemo(BinaryReader input,long size,bool analyze){
+    static void CacheDemo(BinaryReader input,long size,bool analyze,string name){
         if(size<16||size>Int32.MaxValue)throw new InvalidDataException("拖入的文件超出支持范围，请改用“选择 Demo”");
         var dir=CacheDir();
         var temp=Path.Combine(dir.FullName,Guid.NewGuid().ToString("N")+".part");
@@ -196,7 +212,7 @@ partial class Host {
             else if(HashFile(dest)!=digest)throw new IOException("已有副本校验失败");
             if(analyze){
                 Send(new {state="analyzing"});
-                AnalyzeDemo(dest,Send);
+                AnalyzeDemo(dest,Send,name);
             }else Send(new {state="cached",path=dest,output=VideoFolder(dest)});
         } finally {if(File.Exists(temp))File.Delete(temp);}
     }

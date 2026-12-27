@@ -44,6 +44,12 @@ i{display:inline-block;border-radius:50%;width:7px;height:7px;background:var(--a
 #hlae[data-state=busy] i,#hlae[data-state=error] i,.gold{background:var(--warm)}
 #hlae[data-state=busy] #hlae-status,#hlae[data-state=error] #hlae-status{color:var(--warm)}
 #hlae-check{background:none}
+.tool-checks{border-left:1px solid var(--edge);padding-left:14px;min-width:0}
+.tool-checks #hlae-status{display:block;border:0;padding:0;max-width:25vw}
+#tool-status{display:flex;flex-wrap:wrap;gap:4px 14px;margin-top:4px;font-size:12px;color:#a9bcca}
+#tool-status a{max-width:25vw;overflow-wrap:anywhere}
+#tool-status[data-state=warning]{color:var(--warm)}
+@media(max-width:800px){#tool-status a,.tool-checks #hlae-status{max-width:70vw}}
 #hlae-check:disabled svg{animation:spin 1.6s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
 .heading{margin:clamp(24px,3vh,45px) 0 22px}

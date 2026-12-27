@@ -27,9 +27,15 @@
     <a href="#csdm" id="nav-csdm"><svg><use href="#layers"/></svg>CS:DM 录像库</a>
     <a href="#edit" id="nav-edit"><svg><use href="#timeline"/></svg>击杀剪辑</a>
   </nav>
-  <div id="hlae" class="line" aria-label="HLAE 自动更新">
+  <div id="hlae" class="line" aria-label="录制工具更新">
     <a href="https://github.com/advancedfx/advancedfx/releases/latest" title="查看 HLAE 官方发布页" target="_blank" rel="noopener"><i></i>HLAE <span id="hlae-version"></span></a>
-    <span id="hlae-status" role="status">启动时自动更新</span>
+    <div class="tool-checks">
+      <span id="hlae-status" role="status">启动时自动更新</span>
+      <div id="tool-status" role="status">
+        <a id="manager-version" href="https://github.com/akiver/cs-demo-manager/releases/latest" target="_blank" rel="noopener">CS:DM</a>
+        <a id="s2-version" href="https://github.com/jhohen217/S2DVR-DemoTools/releases/latest" target="_blank" rel="noopener">S2DVR</a>
+      </div>
+    </div>
     <button id="hlae-check" class="ghost" disabled><svg><use href="#refresh"/></svg><span id="check-label">检查中…</span></button>
   </div>
 </div></header>

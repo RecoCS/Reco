@@ -241,6 +241,7 @@ async function syncCsdmTags(preferred){
 }
 async function refreshCsdm(){
   if(csdmWorking||csdmSyncing)return
+  checkDemoTools()
   csdmWorking=true
   csdmControls()
   $("csdm-status").textContent="正在检测本机 CS:DM…"

@@ -85,7 +85,7 @@ sealed class HlaeRelease {
         return FromAssets(tag, ReadText(Releases + "expanded_assets/" + tag));
     }
 
-    static HttpWebResponse Request(string url, bool binary) {
+    internal static HttpWebResponse Request(string url, bool binary) {
         var uri = new Uri(url);
         for (int i=0; i<5; i++) {
             if (uri.Scheme != "https" || !uri.IsDefaultPort ||
@@ -115,7 +115,7 @@ sealed class HlaeRelease {
         throw new InvalidDataException("GitHub 重定向次数过多");
     }
 
-    static void Fetch(string url, Stream output, bool binary) {
+    internal static void Fetch(string url, Stream output, bool binary) {
         using (var response = Request(url, binary))
         using (var input = response.GetResponseStream()) {
             var buffer = new byte[65536];
@@ -129,7 +129,7 @@ sealed class HlaeRelease {
         }
     }
 
-    static string ReadText(string url) {
+    internal static string ReadText(string url) {
         using (var data = new MemoryStream()) {
             Fetch(url, data, false);
             return Encoding.UTF8.GetString(data.ToArray());

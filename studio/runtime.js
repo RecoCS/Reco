@@ -72,6 +72,7 @@ async function detectGame(action="resolveVersion",steam=demo?.profile?.steam===t
   const wasReady=!!item.profile?.ready
   const protocol=Number(item.header.network_protocol)
   const autoVersion=settings.autoVersion
+  if(item.converted&&!autoVersion)steam=false
   item.checking=true
   control("autoVersion").disabled=true
   if(action!=="resolveVersion")recording(true)
@@ -84,6 +85,7 @@ async function detectGame(action="resolveVersion",steam=demo?.profile?.steam===t
   try{
     if(!globalThis.chrome?.runtime?.connectNative)throw Error("请在 Chrome 扩展中连接本机助手")
     const profile=await nativeTransfer({action,protocol,autoVersion,steam,
+      ...(item.converted?{convertedPath:item.path,preferCurrent:!item.profile}:{}),
       gameProtocol:item.profile?.gameProtocol,folder:item.profile?.folder,...options},msg=>{
       if(msg.state==="progress")$("game-status").textContent=msg.message
       if(msg.state==="busy")throw Error(msg.message)

@@ -371,20 +371,35 @@ class CheckDemo {
             "use the plugin for the chosen client across plugin snapshot boundaries");
         Require(Host.Candidate(14030)==14030&&Host.Candidate(14031)==14088&&Host.Candidate(13947)==13947,
             "respect pre-Armory and Limited Test boundaries");
-        Console.WriteLine("Offline selection tests passed");
+        Require(!Host.AutoUpgrade(13947)&&Host.AutoUpgrade(13948)&&Host.AutoUpgrade(13999)&&
+            !Host.AutoUpgrade(14000)&&!Host.AutoUpgrade(14155),"S2DVR import boundaries");
+        Require(Host.CopyName("比赛 1.dem")=="比赛 1"&&Host.CopyName(@"..\bad.dem")=="match"&&
+            Host.CopyName("CON.dem")=="match","safe conversion names");
+        string asset="<li><a href=\"/jhohen217/S2DVR-DemoTools/releases/download/v1.12.0/S2DVR-DemoTools-windows-x64.zip\">Windows</a>";
+        var digest=new string('a',64);
+        Require(Host.S2Digest(asset+"sha256:"+digest+"</li>",new Version("1.12.0"))==digest,"S2DVR digest");
+        try{
+            Host.S2Digest(asset+"</li><li>sha256:"+digest+"</li>",new Version("1.12.0"));
+            throw new Exception("accepted a different asset's digest");
+        }catch(InvalidDataException){}
+        Console.WriteLine("Offline selection and S2DVR tests passed");
         int failed=0;
         foreach(var file in args){
             try{
                 int count=0;
                 int protocol=Host.Protocol(file);
-                var profile=Host.Resolve(protocol,false);
-                if(profile.ready)Host.CheckValve(profile.exe);
                 Host.AnalyzeDemo(file,delegate(object obj) {
                     var row=parser.Deserialize<Row>(parser.Serialize(obj));
+                    if(!row.ContainsKey("events"))return;
                     count+=((ICollection)row["events"]).Count;
                     if(!row.ContainsKey("roster"))return;
                     var h=(Row)row["header"];
-                    Require(Convert.ToInt32(h["network_protocol"])==protocol,"header mismatch");
+                    int playback=Convert.ToInt32(h["network_protocol"]);
+                    bool converted=true.Equals(row["converted"]);
+                    Require(converted==Host.AutoUpgrade(protocol),"unexpected automatic conversion: "+row["conversion"]);
+                    Require(playback==(converted?14155:protocol),"header mismatch");
+                    var profile=Host.ResolveImport(playback,true,false,converted?(string)row["path"]:null,true);
+                    if(profile.ready)Host.CheckValve(profile.exe);
                     Require(((ICollection)row["roster"]).Count>0&&count>0,"no players or kills");
                     Console.WriteLine("{0} {1} {2} players, {3} kills, plugin {4}, HLAE {5}, ready {6}",
                         h["network_protocol"],h["map_name"],((ICollection)row["roster"]).Count,count,profile.plugin,profile.hlae,profile.ready);

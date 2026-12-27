@@ -28,11 +28,13 @@ partial class Host {
    object action;
    if(cfg.TryGetValue("action",out action)){
      bool automatic=cfg.ContainsKey("autoVersion")&&true.Equals(cfg["autoVersion"]);
+     if((string)action=="checkDemoTools"){ Send(CheckDemoTools()); return; }
      if((string)action=="resolveVersion" || (string)action=="selectGame"){
        int protocol=Convert.ToInt32(cfg["protocol"]);
        bool selected=(string)action=="selectGame"&&SelectGame(protocol,automatic,args);
        bool steam=!selected&&true.Equals(Value(cfg,"steam"));
-       Send(new {state="profile",profile=Resolve(protocol,false,automatic,steam:steam)});
+       Send(new {state="profile",profile=ResolveImport(protocol,automatic,steam,Value(cfg,"convertedPath") as string,
+         !selected&&true.Equals(Value(cfg,"preferCurrent")))});
        return;
      }
      if((string)action=="pickDemo"){ PickDemo(args); return; }
@@ -57,7 +59,7 @@ partial class Host {
      if((string)action=="exportCsdm"){ ExportCsdm(args); return; }
      if((string)action=="openCsdmDemo"){ OpenDemo((string)cfg["path"]); return; }
      if((string)action=="cacheDemo" || (string)action=="importDemo"){
-       CacheDemo(input,Convert.ToInt64(cfg["size"]),(string)action=="importDemo"); return;
+       CacheDemo(input,Convert.ToInt64(cfg["size"]),(string)action=="importDemo",Value(cfg,"name") as string); return;
      }
    }
    if(cfg.TryGetValue("action",out action) && ((string)action=="loadSettings" || (string)action=="saveSettings")){
@@ -147,7 +149,9 @@ partial class Host {
    bool steam=true.Equals(Value(request,"steam"));
    string steamExe=Value(request,"steamExe") as string;
    Func<bool,Profile> resolve=prepare=>{
-     var target=Resolve(protocol,prepare,automatic,expected,steam);
+     bool converted=protocol==14155&&expected==14202&&steam&&automatic&&VerifiedConversion(path);
+     var target=converted?ConvertedClient(prepare):Resolve(protocol,prepare,automatic,expected,steam);
+     if(target==null)throw new IOException("当前 Steam 版或 HLAE 已变化，请重新匹配转换副本");
      if(steam&&target.ready&&!String.Equals(target.exe,steamExe,StringComparison.OrdinalIgnoreCase))
        throw new IOException("Steam 客户端位置已变化，请重新检测并确认");
      return target;

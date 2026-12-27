@@ -70,8 +70,10 @@ function showPaths(){
     $("path").textContent="拖入的录像将在首次录制或导出 CS:DM 配置时保存一份本地副本。"
     return
   }
+  if(demo.conversion)node($("path"),"div",demo.conversion)
   if(demo.original && demo.original!==sourcePath)node($("path"),"div","原始文件　"+demo.original)
-  node($("path"),"div",(sourcePath===demo.original?"录像路径　":"兼容副本　")+sourcePath)
+  if(demo.convertedFile)node($("path"),"div","转换副本　"+demo.convertedFile)
+  if(demo.convertedFile!==sourcePath)node($("path"),"div",(sourcePath===demo.original?"录像路径　":"兼容副本　")+sourcePath)
   const formal=settings.recordingFolder||demo.output
   if(formal)node($("path"),"div","正式录制目录　"+formal)
   if(settings.previewFolder)node($("path"),"div","预览目录　"+settings.previewFolder)
@@ -109,11 +111,14 @@ async function load(file){
         catch{throw e}
       }
     }
-    try{acceptDemo(await parseInBrowser(file))}
+    let parsed
+    try{parsed=await parseInBrowser(file)}
     catch(e){
       if(!native)throw Error("浏览器无法解析这份录像，请使用装有本机助手的扩展打开。"+e.message)
-      acceptDemo(await transferFile(file,true))
+      return acceptDemo(await transferFile(file,true))
     }
+    if(native&&Number(parsed.header?.network_protocol)<14000)return acceptDemo(await transferFile(file,true))
+    acceptDemo(parsed)
   }catch(e){failImport("解析失败 · "+e.message)}
   finally{importing=false;$("choose").disabled=$("browser-open").disabled=false}
 }
@@ -127,6 +132,7 @@ async function pickDemo(path){
     const result=await nativeTransfer(path?{action:"openCsdmDemo",path}:{action:"pickDemo"},value=>{
       if(value.state==="cancel")return null
       if(value.state==="parsing")beginImport(value.name)
+      if(value.state==="converting")$("message").textContent=value.message
       if(value.state==="events")events.push(...value.events)
       if(value.state==="ready")return {...value,events:events.concat(value.events)}
     })
@@ -152,7 +158,8 @@ async function ensurePath(){
 }
 async function transferFile(file,analyze){
   const events=[]
-  return nativeTransfer({action:analyze?"importDemo":"cacheDemo",size:file.size},async(msg,port)=>{
+  return nativeTransfer({action:analyze?"importDemo":"cacheDemo",size:file.size,name:file.name},async(msg,port)=>{
+    if(msg.state==="converting"){$("message").textContent=msg.message;return}
     if(msg.state==="analyzing"){$("message").textContent="正在用 CS:DM 解析 "+file.name;return}
     if(msg.state==="events"){events.push(...msg.events);return}
     if(msg.state==="ready"){

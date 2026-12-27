@@ -144,7 +144,7 @@ function show(){
 }
 function display(){
   const h=demo.header,protocol=h.network_protocol
-  $("version").textContent=(h.source==="valve"?"Valve 官匹　·　":"")+"协议 "+protocol+(h.build_number?"　·　Build "+h.build_number:"")+"　·　"+(demo.path?"CS:DM 本机解析":"浏览器解析")
+  $("version").textContent=(demo.conversion?demo.conversion+"　·　":"")+(h.source==="valve"?"Valve 官匹　·　":"")+"协议 "+protocol+(h.build_number?"　·　Build "+h.build_number:"")+"　·　"+(demo.path?"CS:DM 本机解析":"浏览器解析")
   $("match").textContent=h.map_name+"　/　"+filename
   $("stats").textContent=demo.players.length+" 名玩家　·　"+demo.players.reduce((n,p)=>n+p.kills,0)+" 次击杀"
   if(!demo.initialized){

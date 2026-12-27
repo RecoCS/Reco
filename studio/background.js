@@ -70,8 +70,12 @@ function checkHlae() {
     publish({state:"error", message:"无法启动本机助手", detail:String(error)})
   }
 }
-chrome.runtime.onStartup.addListener(checkHlae)
-chrome.runtime.onInstalled.addListener(checkHlae)
+function checkAtStartup(){
+  checkHlae()
+  chrome.runtime.sendNativeMessage("local.csdemo.studio",{action:"checkDemoTools"}).catch(()=>{})
+}
+chrome.runtime.onStartup.addListener(checkAtStartup)
+chrome.runtime.onInstalled.addListener(checkAtStartup)
 chrome.alarms.onAlarm.addListener(alarm => {
   if (alarm.name === retryAlarm) checkHlae()
 })
