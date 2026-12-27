@@ -6,9 +6,10 @@ const DEFAULTS=Object.freeze({
   recordAudio:true, playerVoicesEnabled:false, showXRay:false, showAssists:true,
   showOnlyDeathNotices:true, roundKillFeed:true, concatenateSequences:false,
   showPlayerInfo:true, showPlayerSteamId:false, playerInfoPosition:"bottom-left", autoVersion:true,speed:"1",
-  feedRedBorder:true, feedComposite:true, feedKeepAlpha:false,
+  feedRedBorder:true, feedComposite:true, feedKeepAlpha:false, stripPlatformTags:true,
   captureCrf:4, finalCrf:8, capturePreset:"superfast", chroma:"420",
   gameDisplay:"windowed", videoFormat:"auto", encodingPreset:"c1", previewFolder:"", recordingFolder:"",
+  useCsdmLaunch:true, launchArgs:"", launchCfg:"", launchCfgName:"",
   crosshairMode:"purple", crosshairCfg:"", crosshairSize:3.5, crosshairThickness:1, crosshairGap:-0.5,
   crosshairColor:"#00ff00", crosshairAlpha:255, crosshairDot:false, crosshairOutline:false
 })
@@ -20,7 +21,7 @@ function resolvePov(mode,profile){
 const povNames={native:"原生第一人称观战",fixed:"固定 POV · SteamID64",mod:"增强 POV · WangChuDi",spectator:"第一人称观战"}
 function previewSettings(settings){
   const [width,height]=settings.resolution.split("x").map(Number)
-  return {...settings,resolution:width*3===height*4?"960x720":"1280x720",
+  return {...settings,resolution:width*3===height*4?"1440x1080":"1920x1080",
     framerate:Math.min(settings.framerate,30),encodingPreset:"c2",videoFormat:"mp4",
     audioSampleRate:24000,audioBitrate:96,finalCrf:18,concatenateSequences:true,
     feedComposite:true,feedKeepAlpha:false}
@@ -78,6 +79,19 @@ function videoCapture(s){
     " -g 120 -keyint_min 1 -x264-params "+X264_DETAIL)+" -pix_fmt "+pixel+
     (prores?"":" -bf 0")+(profile?.stretch?" -vf scale=trunc(ih*8/9)*2:ih,setsar=1":"")
   return {codec,format,args,pixel,stretch:!!profile?.stretch}
+}
+function estimatedVideoRate(options){
+  const {codec,stretch}=videoCapture(options)
+  const [width,height]=options.resolution.split("x").map(Number)
+  const pixels=(stretch?2*Math.floor(height*8/9):width)*height
+  const preset=options.encodingPreset
+  const proresRates={p0:330,p0a:495,phq:220,p1:147,p1s:147,p2:102,p2s:102,p3:45,p3s:45}
+  const quality=codec.startsWith("prores")?proresRates[preset]:
+    preset.startsWith("c2")?16:/^(?:c|he|n|a|i)0/.test(preset)?120:
+      preset==="custom"?Math.max(3,60*Math.pow(2,-options.captureCrf/8)):30
+  const layers=options.roundKillFeed?Number(options.feedComposite||options.feedKeepAlpha)+Number(options.feedKeepAlpha):1
+  return layers*quality*1e6*pixels/(1920*1080)*options.framerate/30+
+    (options.recordAudio?(options.audioBitrate??256)*1000:0)
 }
 function tickRate(settings,detected){
   return settings.tickrate || detected || 64
@@ -245,12 +259,21 @@ function crosshairCommands(s){
     "cl_crosshair_sniper_width 1","cl_crosshair_friendly_warning 1",
     ...["decoy","explosive","fire","flash","smoke"].map(grenade=>"cl_grenadecrosshair_"+grenade+" 0")]
 }
-function feedEvents(clip,events){
+function feedPlayerName(name,stripPlatformTags){
+  if(!stripPlatformTags||!name)return name
+  const prefix=/^\s*(?:(?:\[(?:5E|B5)[\s_-]*Player\]|【(?:5E|B5)[\s_-]*Player】|(?:5E|B5)[\s_-]*Player(?=$|[\s:：|]))[\s:：|]*)+/iu
+  return name.replace(prefix,"")
+}
+function feedEvents(clip,events,{showAssists,stripPlatformTags}){
   return events.filter(e=>e.attacker_steamid===clip.id && isEnemyKill(e) &&
     (clip.roundBounded||(e.total_rounds_played??0)+1===clip.round) &&
     e.tick>=clip.roundStart && e.tick<clip.endTick)
     .sort((a,b)=>a.tick-b.tick).map(e=>({
-      tick:e.tick, attacker:e.attacker_name||clip.name, victim:e.user_name||"?", weapon:e.weapon||"?",
+      tick:e.tick,
+      attacker:feedPlayerName(e.attacker_name||clip.name,stripPlatformTags)||"?",
+      victim:feedPlayerName(e.user_name,stripPlatformTags)||"?",
+      weapon:e.weapon||"?",
+      assister:showAssists?feedPlayerName(e.assister_name,stripPlatformTags)||"":"",
       attackerTeam:e.attacker_team_num??0, victimTeam:e.user_team_num??0,
       headshot:!!e.headshot, smoke:!!e.thrusmoke, penetration:Number(e.penetrated)||0,
       blind:!!e.attackerblind, airborne:!!e.attackerinair, noScope:!!e.noscope,
@@ -338,7 +361,7 @@ function playerJobs(demoPath,clips,ids,options,output,sourceRate=64,allClips=cli
     cfg.outputFolderPath=(output||demoPath.slice(0,-4)+"_clips")+"\\"+id
     cfg.outputFileName=id
     const feed=rebuild?{style:"purple",composite:options.feedComposite,keepAlpha:options.feedKeepAlpha,redBorder:options.feedRedBorder,
-      clips:items.map(c=>feedEvents(c,events))}:null
+      clips:items.map(c=>feedEvents(c,events,options))}:null
     const {args,pixel,stretch}=videoCapture(options)
     const width=stretch?2*Math.floor(cfg.height*8/9):cfg.width
     const encoding={captureCrf:options.captureCrf,finalCrf:options.finalCrf,preset:options.capturePreset,

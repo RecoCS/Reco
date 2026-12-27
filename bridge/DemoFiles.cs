@@ -26,7 +26,7 @@ partial class Host {
     }
 
     static DirectoryInfo CacheDir(){
-        var path=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"CS Demo Studio","Demos");
+        var path=Path.Combine(Studio,"Demos");
         if(Regex.IsMatch(path,@"[^\x20-\x7e]"))throw new IOException("本机缓存目录含非英文字符，请从纯英文路径选择 Demo");
         return Directory.CreateDirectory(path);
     }
@@ -59,7 +59,7 @@ partial class Host {
     static string VideoFolder(string path){
         string videos=Environment.GetFolderPath(Environment.SpecialFolder.MyVideos);
         if(String.IsNullOrEmpty(videos))videos=Path.GetDirectoryName(path);
-        return Path.Combine(videos,"CS Demo Studio");
+        return Path.Combine(videos,ProductName);
     }
 
     static Owner GetOwner(string[] args){
@@ -72,7 +72,7 @@ partial class Host {
         }
         return owner;
     }
-    static void PickDemo(string[] args){
+    static void PickDemo(string[] args,BinaryReader input){
         var owner=GetOwner(args);
         using(var dialog=new OpenFileDialog()){
             dialog.Title="选择 CS2 比赛录像";
@@ -86,21 +86,21 @@ partial class Host {
                 file=Path.ChangeExtension(file,null);
                 if(!File.Exists(file))throw new FileNotFoundException("这是官匹信息文件，请先在 CS2 下载同名 .dem 比赛录像");
             }
-            OpenDemo(file);
+            OpenDemo(file,input);
         }
     }
 
-    static void OpenDemo(string file){
+    static void OpenDemo(string file,BinaryReader input){
         file=ValidDemo(file);
         Send(new {state="parsing",name=Path.GetFileName(file)});
-        AnalyzeDemo(file,Send);
+        AnalyzeDemo(file,Send,null,input);
     }
 
     // Run the local analyzer directly, independently of the CS:DM daemon.
     internal static Row ReadAnalyzedDemo(string path) {
-        var analyzer=Path.Combine(Path.GetDirectoryName(ManagerPath()),@"resources\static\csda.exe");
-        if(!File.Exists(analyzer))throw new FileNotFoundException("未找到 CS:DM 的 csda.exe，请检查安装路径");
-        var temp=Directory.CreateDirectory(Path.Combine(Path.GetTempPath(),"csdemo-import-"+Guid.NewGuid().ToString("N")));
+        var analyzer=DemoAnalyzer();
+        if(analyzer==null)throw new FileNotFoundException("未找到 csda.exe。请将独立分析器放入工具总目录的 CSDA 子目录，或启用 CS:DM。");
+        var temp=Directory.CreateDirectory(Path.Combine(Path.GetTempPath(),"recocs-import-"+Guid.NewGuid().ToString("N")));
         try{
             var info=new ProcessStartInfo(analyzer,"-demo-path \""+path+"\" -format json -minify -output \""+temp.FullName+"\"");
             info.UseShellExecute=false;info.CreateNoWindow=true;
@@ -120,20 +120,43 @@ partial class Host {
             if(temp.GetFileSystemInfos().Length==0)temp.Delete();
         }
     }
-    internal static void AnalyzeDemo(string path,Action<object> report,string importName=null) {
+    static void ReadInBrowser(BinaryReader input,Action<object> report,string path,string original,string conversion,bool uploaded){
+        bool converted=path!=original||VerifiedConversion(path);
+        string playback=SafeDemoPath(path,converted);
+        bool useUploaded=uploaded&&path==original;
+        if(!useUploaded){
+            using(var file=File.OpenRead(playback)){
+                byte[] bytes=new byte[512*1024];
+                int count;
+                while((count=file.Read(bytes,0,bytes.Length))>0){
+                    report(new {state="browserChunk",chunk=Convert.ToBase64String(bytes,0,count)});
+                    if(!true.Equals(Value(ReadMessage(input),"next")))throw new InvalidDataException("浏览器已取消读取录像");
+                }
+            }
+        }
+        report(new {state="browserReady",path=playback,original=uploaded?null:original,conversion=conversion,
+            converted=converted,convertedFile=converted?path:null,output=VideoFolder(playback),useUploaded=useUploaded,
+            name=Path.GetFileName(original)});
+    }
+
+    internal static void AnalyzeDemo(string path,Action<object> report,string importName=null,BinaryReader input=null) {
             string original=path,conversion;
             try{path=UpgradeDemo(original,importName??Path.GetFileName(original),report,out conversion);}
             catch(Exception error){
                 conversion="转换失败，使用原片 · "+error.Message;
                 path=original;
             }
+            if(input!=null&&DemoAnalyzer()==null){
+                ReadInBrowser(input,report,path,original,conversion,importName!=null);
+                return;
+            }
             Row data;
-            try{data=ReadAnalyzedDemo(path);}
+            try{data=ReadAnalyzedDemo(SafeDemoPath(path,path!=original));}
             catch(InvalidDataException){
                 if(path==original)throw;
                 path=original;
                 conversion="CS:DM 无法解析转换副本，已回退原片";
-                data=ReadAnalyzedDemo(path);
+                data=ReadAnalyzedDemo(SafeDemoPath(path));
             }
             var roster=new List<object>();
             foreach(var item in (Row)data["players"]){
@@ -212,7 +235,7 @@ partial class Host {
             else if(HashFile(dest)!=digest)throw new IOException("已有副本校验失败");
             if(analyze){
                 Send(new {state="analyzing"});
-                AnalyzeDemo(dest,Send,name);
+                AnalyzeDemo(dest,Send,name,input);
             }else Send(new {state="cached",path=dest,output=VideoFolder(dest)});
         } finally {if(File.Exists(temp))File.Delete(temp);}
     }

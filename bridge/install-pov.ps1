@@ -1,6 +1,9 @@
 param([string]$Hlae="$HOME\.csdm\hlae")
 $ErrorActionPreference='Stop'
-$root=Join-Path $env:LOCALAPPDATA 'CS Demo Studio\POV'
+$recoData=Join-Path $env:LOCALAPPDATA 'RecoCS'
+$legacyData=Join-Path $env:LOCALAPPDATA 'CS Demo Studio'
+if(!(Test-Path -LiteralPath $recoData) -and (Test-Path -LiteralPath $legacyData -PathType Container)){$recoData=$legacyData}
+$root=Join-Path $recoData 'POV'
 $target=Join-Path $root 'hlae-9d808505d42a'
 $tag='prerelease-120-9d808505d42a7c1383c8a071fe14283b6bc81c57'
 $name='AfxHookSource2-9d808505d42a-windows-x64.zip'

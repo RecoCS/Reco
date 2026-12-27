@@ -7,6 +7,25 @@ function run(exe,args){
 const ffmpeg=run(process.argv[2],["--ffmpeg"])
 const probe=path.join(path.dirname(ffmpeg),"ffprobe.exe")
 const id="76561198000000001"
+if(process.argv.includes("--chapters-only")){
+  const source=fs.mkdtempSync(path.join(os.tmpdir(),"reco-chapters-"))
+  try{
+    const clips=[[2,64,128],[2,160,224],[4,320,384]].map(([round,startTick,endTick])=>({id,name:"Test",round,startTick,endTick}))
+    const options={...previewSettings(DEFAULTS),resolution:"320x180",videoFormat:"mkv",roundKillFeed:false,showPlayerInfo:false}
+    const [job]=playerJobs("D:\\match.dem",clips,new Set([id]),options)
+    const cuts=clips.map(({startTick,endTick},i)=>({sequence:i+1,startTick,endTick}))
+    fs.writeFileSync(path.join(source,"fixture.json"),JSON.stringify({...job.cfg,roundCuts:cuts,
+      sourceRate:64,studioEncoding:job.encoding,studioRoundChapters:clips.map(clip=>clip.round)}))
+    const dir=run(process.argv[2],["--capture",source])
+    const file=path.join(dir,id+".mkv")
+    const meta=JSON.parse(run(probe,["-v","error","-show_chapters","-show_streams","-of","json",file]))
+    assert.deepEqual(meta.chapters.map(chapter=>[chapter.tags.title,Number(chapter.start_time),Number(chapter.end_time)]),
+      [["Round 2",0,2],["Round 4",2,3]])
+    assert.equal(meta.streams.find(stream=>stream.codec_type==="audio").sample_rate,"24000")
+    console.log("MKV chapters preserve round numbers and frame boundaries")
+  }finally{fs.rmSync(source,{recursive:true,force:true})}
+  process.exit(0)
+}
 {
   const folder=fs.mkdtempSync(path.join(os.tmpdir(),"reco-motion-"))
   try{
@@ -67,7 +86,7 @@ for(const [composite,keepAlpha,redBorder,speed,format="mp4",preset="custom",prev
   if(namesOnly||(previewOnly&&!preview))continue
   const source=fs.mkdtempSync(path.join(os.tmpdir(),"csdemo-feed-"))
   const events=[128,256,384,640].map((tick,i)=>({
-    tick,attacker_steamid:id,user_steamid:"76561198000000002",attacker_name:"录制玩家",user_name:"对手 "+i,
+    tick,attacker_steamid:id,user_steamid:"76561198000000002",attacker_name:"5E-Player 录制玩家",user_name:"[B5-Player] 对手 "+i,
     attacker_team_num:2,user_team_num:3,weapon:"ak47_txz01",headshot:true,thrusmoke:i===1,
     total_rounds_played:i===3?1:0
   }))
@@ -80,6 +99,7 @@ for(const [composite,keepAlpha,redBorder,speed,format="mp4",preset="custom",prev
   const [job]=playerJobs("D:\\match.dem",[all[0],all[2],all[3]],new Set([id]),settings,null,64,all,events)
   const container=job.cfg.ffmpegSettings.videoContainer
   assert.deepEqual(job.feed.clips.map(clip=>clip.map(e=>e.tick)),[[128],[128,256,384],[640]])
+  assert(job.feed.clips.flat().every(e=>e.attacker==="录制玩家"&&e.victim.startsWith("对手 ")))
   assert(job.cfg.sequences.every(sequence=>!sequence.playersOptions[0].showKill&&
     sequence.cfg.includes("cl_crosshairsize 3.5")))
   fs.writeFileSync(path.join(source,"fixture.json"),JSON.stringify({...job.cfg,roundCuts:job.cuts,

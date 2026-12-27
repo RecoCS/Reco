@@ -1,5 +1,6 @@
 # Machine-local configuration and signing keys
 /bridge/host.json
+/bridge/recocs-host.json
 /bridge/csdm.txt
 *.pem
 *.key
@@ -33,3 +34,4 @@ node_modules/
 /cs-demo-manager/
 /cs2-demo-upgrade/
 /demoparser/
+/upstream/

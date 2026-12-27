@@ -6,25 +6,27 @@ using System.Threading;
 using System.Web.Script.Serialization;
 
 static class RecordingSettings {
+    const int MaxLaunchCfgBytes=65536;
     static readonly JavaScriptSerializer Json = new JavaScriptSerializer();
     static readonly string[] Fields = {
         "framerate", "tickrate", "resolution", "beforeSeconds", "afterSeconds",
         "recordAudio", "playerVoicesEnabled", "showXRay", "showAssists", "showOnlyDeathNotices", "concatenateSequences", "roundKillFeed",
         "showPlayerInfo", "showPlayerSteamId", "autoVersion", "playerInfoPosition", "speed",
-        "feedRedBorder", "feedComposite", "feedKeepAlpha", "captureCrf", "finalCrf", "capturePreset", "chroma",
+        "feedRedBorder", "feedComposite", "feedKeepAlpha", "stripPlatformTags", "captureCrf", "finalCrf", "capturePreset", "chroma",
         "crosshairMode", "crosshairSize", "crosshairThickness", "crosshairGap", "crosshairColor",
         "crosshairAlpha", "crosshairDot", "crosshairOutline", "crosshairCfg",
         "gameDisplay", "videoFormat", "encodingPreset", "previewFolder", "recordingFolder",
-        "povMode","povHud","povStopAtDeath"
+        "povMode","povHud","povStopAtDeath","useCsdmLaunch","launchArgs","launchCfg","launchCfgName"
     };
     static readonly Dictionary<string,object> CaptureDefaults=new Dictionary<string,object>{
-        {"feedRedBorder",true},{"feedComposite",true},{"feedKeepAlpha",false},{"captureCrf",4},{"finalCrf",8},
+        {"feedRedBorder",true},{"feedComposite",true},{"feedKeepAlpha",false},{"stripPlatformTags",true},{"captureCrf",4},{"finalCrf",8},
         {"capturePreset","superfast"},{"chroma","420"},{"crosshairMode","purple"},{"crosshairSize",3.5m},
         {"crosshairThickness",1},{"crosshairGap",-0.5m},{"crosshairColor","#00ff00"},{"crosshairAlpha",255},
         {"crosshairDot",false},{"crosshairOutline",false},{"crosshairCfg",""},
         {"gameDisplay","windowed"},{"videoFormat","auto"},{"encodingPreset","c1"},
         {"previewFolder",""},{"recordingFolder",""},
-        {"povMode","auto"},{"povHud","center"},{"povStopAtDeath",true}
+        {"povMode","auto"},{"povHud","center"},{"povStopAtDeath",true},
+        {"useCsdmLaunch",true},{"launchArgs",""},{"launchCfg",""},{"launchCfgName",""}
     };
     static readonly string[] Resolutions = {
         "1280x720", "1920x1080", "2560x1440", "3840x2160", "1280x960", "1440x1080"
@@ -43,6 +45,7 @@ static class RecordingSettings {
         data.Remove("gapSeconds");
         // 0.3 settings do not contain a player list.
         if(!data.ContainsKey("favoriteSteamIds")) data.Add("favoriteSteamIds",new string[0]);
+        if(!data.ContainsKey("favoritePlayers")) data.Add("favoritePlayers",new Dictionary<string,object>());
         if(!data.ContainsKey("roundKillFeed")) data.Add("roundKillFeed",true);
         if(!data.ContainsKey("autoVersion")) data.Add("autoVersion",true);
         if(!data.ContainsKey("speed")) data.Add("speed","1");
@@ -68,12 +71,21 @@ static class RecordingSettings {
             data["crosshairMode"]="purple";
         foreach(var option in CaptureDefaults)
             if(!data.ContainsKey(option.Key))data.Add(option.Key,option.Value);
-        if(data.Count!=Fields.Length+1) throw new InvalidDataException("录制配置格式有误");
         var ids=data["favoriteSteamIds"] as System.Collections.IList;
         if(ids==null || ids.Count>128) throw new InvalidDataException("常用玩家列表无效");
         foreach(var id in ids) {
             if(!(id is string) || !System.Text.RegularExpressions.Regex.IsMatch((string)id,@"\A[1-9][0-9]{16}\z"))
                 throw new InvalidDataException("SteamID64 必须是 17 位数字字符串");
+        }
+        var players=data["favoritePlayers"] as Dictionary<string,object>;
+        if(players==null||players.Count>ids.Count)throw new InvalidDataException("常用玩家信息无效");
+        foreach(var player in players){
+            var profile=player.Value as Dictionary<string,object>;
+            object name,uses;
+            if(!ids.Contains(player.Key)||profile==null||profile.Count!=2||
+                !profile.TryGetValue("name",out name)||!(name is string)||((string)name).Length>128||
+                !profile.TryGetValue("uses",out uses)||!(uses is int)||(int)uses<0)
+                throw new InvalidDataException("常用玩家信息无效");
         }
         foreach (var key in Fields)
             if (!data.ContainsKey(key)) throw new InvalidDataException("缺少录制配置项 " + key);
@@ -109,6 +121,28 @@ static class RecordingSettings {
             throw new InvalidDataException("录制格式、预设或准星 CFG 无效");
         data["previewFolder"]=OutputFolder(data["previewFolder"]);
         data["recordingFolder"]=OutputFolder(data["recordingFolder"]);
+        LaunchArguments(data["launchArgs"]);
+        var launchCfg=DecodeLaunchCfg(data["launchCfg"]);
+        var launchName=data["launchCfgName"] as string;
+        if(launchName==null||launchName.Length>255||launchName.IndexOfAny(new[]{'\0','\r','\n'})>=0||
+            (launchCfg.Length!=0&&!launchName.EndsWith(".cfg",StringComparison.OrdinalIgnoreCase)))
+            throw new InvalidDataException("录制 CFG 文件名无效");
+    }
+    internal static string LaunchArguments(object value) {
+        string args=value as string;
+        if(args==null||args.Length>4096||args.IndexOfAny(new[]{'\0','\r','\n'})>=0)
+            throw new InvalidDataException("启动指令须为一行，最多 4096 字符");
+        return args;
+    }
+    internal static byte[] DecodeLaunchCfg(object value) {
+        var encoded=value as string;
+        if(encoded==null||encoded.Length>((MaxLaunchCfgBytes+2)/3)*4)
+            throw new InvalidDataException("录制 CFG 必须小于或等于 64 KB");
+        try {
+            var bytes=Convert.FromBase64String(encoded);
+            if(bytes.Length<=MaxLaunchCfgBytes)return bytes;
+        }catch(FormatException){}
+        throw new InvalidDataException("录制 CFG 无效或超过 64 KB");
     }
     internal static string OutputFolder(object value) {
         var folder=value as string;
@@ -146,13 +180,14 @@ static class RecordingSettings {
                     foreach(var key in Fields)
                         lines.Add("  "+Json.Serialize(key)+": "+Json.Serialize(settings[key]));
                     lines.Add("  \"favoriteSteamIds\": "+Json.Serialize(settings["favoriteSteamIds"]));
+                    lines.Add("  \"favoritePlayers\": "+Json.Serialize(settings["favoritePlayers"]));
                     try {
                         File.WriteAllText(tmp,"{\r\n"+String.Join(",\r\n",lines)+"\r\n}\r\n",new UTF8Encoding(false));
                         if(File.Exists(path)) File.Replace(tmp,path,path+".bak");
                         else File.Move(tmp,path);
                     } finally { if(File.Exists(tmp)) File.Delete(tmp); }
                 }
-                return new {state="ok",path=path,settings=settings};
+                return new {state="ok",path=path,settings=settings,favoritePlayersSupported=true};
             } finally {gate.ReleaseMutex();}
         }
     }

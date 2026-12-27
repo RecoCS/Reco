@@ -65,7 +65,7 @@ partial class Host {
     static bool SelectOfflineFolder(string[] args){
         using(var picker=new FolderBrowserDialog()){
             picker.Description="选择离线版下载目录。助手会记住该目录并检测其中已有的 CS2 版本。";
-            string saved=DownloadRoot();
+            string saved=SavedOfflineRoot();
             picker.SelectedPath=Directory.Exists(saved)?saved:Directory.Exists(Games)?Games:Path.GetPathRoot(Games);
             picker.ShowNewFolderButton=true;
             var owner=GetOwner(args);
@@ -127,7 +127,7 @@ partial class Host {
         if(!UInt64.TryParse(commonManifest,out commonId)||commonId==0||
            !UInt64.TryParse(windowsManifest,out windowsId)||windowsId==0)
             throw new InvalidDataException("请填写 SteamDB 上两个 Depot 的 Manifest ID");
-        var profile=Resolve(protocol,false,automatic,target);
+        var profile=Resolve(protocol,automatic,target);
         if(profile.exe!=null)return;
         if(!profile.downloadRootAvailable)throw new IOException("请先指定可用的离线版下载目录");
         string dir=profile.folder;
@@ -156,7 +156,7 @@ partial class Host {
             return length-(existing.Exists?Math.Min(length,existing.Length):0);
         });
         if(new DriveInfo(Path.GetPathRoot(dir)).AvailableFreeSpace<remaining)
-            throw new IOException("离线版安装盘空间不足，请更改下载目录后重试");
+            throw new IOException("离线版安装盘空间不足，请在录制设置中更改工具总目录后重试");
         Directory.CreateDirectory(dir);
         var marker=Path.Combine(dir,".installing");
         File.WriteAllText(marker,installId);
@@ -176,7 +176,7 @@ partial class Host {
         File.Delete(marker);
     }
     static void InstallOffline(int protocol,bool automatic,int target,string expectedFolder){
-        var profile=Resolve(protocol,false,automatic,target);
+        var profile=Resolve(protocol,automatic,target);
         if(profile.exe!=null)return;
         if(!profile.canInstall)throw new IOException(profile.message);
         if(!profile.downloadRootAvailable)throw new IOException("请先指定可用的离线版下载目录");

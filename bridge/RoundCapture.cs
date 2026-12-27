@@ -27,6 +27,7 @@ partial class Host {
         readonly bool verifyMotion;
         readonly CaptureNames names;
         readonly bool join;
+        readonly List<int> chapterRounds=new List<int>();
         readonly int fps;
         Action<string> report;
         readonly double rate,speed,inputFps;
@@ -133,6 +134,16 @@ partial class Host {
             if(naming!=null)names=new CaptureNames(naming,output,player,cuts.Count);
             bool merge=(bool)cfg["concatenateSequences"];
             join=feed==null?merge:feed.Composite&&(names==null||merge);
+            var chapterList=Value(cfg,"studioRoundChapters") as IList;
+            if(chapterList!=null){
+                Check(join&&container=="mkv"&&chapterList.Count==cuts.Count);
+                foreach(var rawRound in chapterList){
+                    int round=Convert.ToInt32(rawRound);
+                    Check(round>0);
+                    chapterRounds.Add(round);
+                }
+            }
+            cfg.Remove("studioRoundChapters");
             var keys=new SortedSet<long>();
             int number=0;
             foreach(Row span in spans){
@@ -294,7 +305,7 @@ partial class Host {
                 }
             }
         }
-        string FinalizeVideo(string dir,string file,string workFormat){
+        string FinalizeVideo(string dir,string file,string workFormat,bool chapters=false){
             if(feed==null&&!String.IsNullOrEmpty(badge)){
                 var labeled="labeled-"+file;
                 Run(dir,attempt=>VideoInput(attempt,file)+" -map 0:v:0 -map 0:a? -vf "+badge+
@@ -303,7 +314,22 @@ partial class Host {
             }
             if(container==workFormat)return file;
             var result=Path.ChangeExtension(file,container);
-            Run(dir,"-copyts -i "+file+" -map 0:v:0 -map 0:a? -c copy -avoid_negative_ts disabled",result);
+            string metadata="";
+            if(chapters&&chapterRounds.Count>0){
+                var lines=new List<string>{";FFMETADATA1"};
+                long start=0,end=0;
+                for(int i=0;i<parts.Count;i++){
+                    end+=parts[i].Frames;
+                    if(i+1<parts.Count&&chapterRounds[i]==chapterRounds[i+1])continue;
+                    lines.AddRange(new[]{"[CHAPTER]","TIMEBASE=1/"+fps,"START="+start,"END="+end,
+                        "title=Round "+chapterRounds[i]});
+                    start=end;
+                }
+                File.WriteAllLines(Path.Combine(dir,"studio-chapters.ffmeta"),lines,new UTF8Encoding(false));
+                metadata=" -f ffmetadata -i studio-chapters.ffmeta -map_chapters 1";
+            }
+            Run(dir,"-copyts -i "+file+metadata+" -map 0:v:0 -map 0:a? -c copy -avoid_negative_ts disabled",result);
+            if(metadata.Length>0)File.Delete(Path.Combine(dir,"studio-chapters.ffmeta"));
             File.Delete(Path.Combine(dir,file));
             return result;
         }
@@ -404,7 +430,7 @@ partial class Host {
                     Run(dir,"-f concat -safe 1 -i studio-clips.txt "+enc+Retiming(),player+"."+workFormat);
                     File.Delete(list);
                     foreach(var file in clips)File.Delete(Path.Combine(dir,file));
-                    string result=FinalizeVideo(dir,player+"."+workFormat,workFormat);
+                    string result=FinalizeVideo(dir,player+"."+workFormat,workFormat,true);
                     if(names!=null){
                         names.Publish(dir,-1,result,null,progress);
                         for(int i=0;i<layers.Count;i++)

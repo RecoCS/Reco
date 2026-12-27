@@ -9,13 +9,16 @@ $source = Get-Item -LiteralPath $Demo
 if ($source.PSIsContainer -or $source.Extension -ne '.dem') { throw 'Select a .dem file.' }
 if (!$Output) {
     $suffix = if ($CurrentMap) { '-S2DVR-current.dem' } else { '-S2DVR.dem' }
-    $Output = Join-Path $source.DirectoryName ($source.BaseName + $suffix)
+    $Output = Join-Path (Join-Path $source.DirectoryName 'Transferred') ($source.BaseName + $suffix)
 }
 $target = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Output)
 if ([IO.Path]::GetExtension($target) -ne '.dem' -or (Test-Path -LiteralPath $target)) {
     throw "Choose a new .dem output path: $target"
 }
-$dir = Join-Path $env:LOCALAPPDATA 'CS Demo Studio\Tools\S2DVR'
+$recoData = Join-Path $env:LOCALAPPDATA 'RecoCS'
+$legacyData = Join-Path $env:LOCALAPPDATA 'CS Demo Studio'
+if (!(Test-Path -LiteralPath $recoData) -and (Test-Path -LiteralPath $legacyData -PathType Container)) { $recoData = $legacyData }
+$dir = Join-Path $recoData 'Tools\S2DVR'
 $exe = Join-Path $dir 's2dvr-upgrade.exe'
 $zipHash = 'b90cadb3bbbbb47738f4ac4a8eafec72b209353515e1a1086131fec3ab95d61f'
 $exeHash = 'bb33f2a0a7dc8271514dff64c5ebe9be48ddcc903fa6b8a4bba0ba43959d56de'

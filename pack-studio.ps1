@@ -1,9 +1,13 @@
 param([string]$Chrome="$env:ProgramFiles\Google\Chrome\Application\chrome.exe",
-      [string]$Key="$env:USERPROFILE\.csdemo-studio.pem")
+      [string]$Key)
 $ErrorActionPreference='Stop'
+if(!$Key){
+    $Key=Join-Path $env:USERPROFILE '.recocs.pem'
+    if(!(Test-Path -LiteralPath $Key)){ $Key=Join-Path $env:USERPROFILE '.csdemo-studio.pem' }
+}
 if(!(Test-Path -LiteralPath $Key)){throw 'Missing extension signing key'}
 if(!(Test-Path -LiteralPath $Chrome)){throw 'Missing Chrome'}
-$work=Join-Path $env:TEMP ("studio-pack-"+[guid]::NewGuid().ToString("N"))
+$work=Join-Path $env:TEMP ("recocs-pack-"+[guid]::NewGuid().ToString("N"))
 New-Item -Path $work -ItemType Directory|Out-Null
 $src=Join-Path $PSScriptRoot 'studio'
 $stage=Join-Path $work 'studio'
@@ -18,5 +22,5 @@ Get-ChildItem -LiteralPath $src -File -Recurse | ForEach-Object {
     $relative=$_.FullName.Substring($src.Length+1)
     if((Get-FileHash -LiteralPath $_.FullName).Hash -ne (Get-FileHash -LiteralPath "$work\payload\$relative").Hash){throw "Mismatch $relative"}
 }
-Copy-Item -LiteralPath $package -Destination (Join-Path $PSScriptRoot 'studio.crx') -Force
+Copy-Item -LiteralPath $package -Destination (Join-Path $PSScriptRoot 'RecoCS.crx') -Force
 Write-Output ("CRX3 verified, version "+(Get-Content -LiteralPath "$work\payload\manifest.json" -Raw|ConvertFrom-Json).version)

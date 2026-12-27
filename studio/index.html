@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>CS Demo Studio · 击杀剪辑</title><link rel="stylesheet" href="style.css">
+<title>Reco · 录制工作台</title><link rel="icon" href="icons/reco-32.png"><link rel="stylesheet" href="style.css">
 </head>
 <body>
 <svg xmlns="http://www.w3.org/2000/svg" class="sprite" aria-hidden="true">
@@ -11,116 +11,200 @@
   <symbol id="reset" viewBox="0 0 24 24"><path d="M4 10a8 8 0 1 1 2 8M4 4v6h6"/></symbol>
   <symbol id="refresh" viewBox="0 0 24 24"><path d="M4 10a8 8 0 0 1 14-3l2 2m0-5v5h-5M20 14a8 8 0 0 1-14 3l-2-2m0 5v-5h5"/></symbol>
   <symbol id="timeline" viewBox="0 0 24 24"><path d="M3 6v12M21 6v12M3 9h18M3 15h18M12 3v18M9 3h6"/></symbol>
-  <symbol id="scope" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M1 12h6m10 0h6M12 1v6m0 10v6"/><circle cx="12" cy="12" r="1"/></symbol>
   <symbol id="disk" viewBox="0 0 24 24"><path d="M4 3h12l5 5v13H3V3zm3 0v6h9V3m-9 18v-7h10v7"/></symbol>
   <symbol id="lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 1 1 8 0v3m-4 4v3"/></symbol>
   <symbol id="layers" viewBox="0 0 24 24"><path d="m2 7 10-5 10 5-10 5zm0 5 10 5 10-5M2 17l10 5 10-5"/></symbol>
   <symbol id="users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="4"/><path d="M2 21v-2a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v2m0-17a4 4 0 0 1 0 8m2 2a5 5 0 0 1 4 5v2"/></symbol>
   <symbol id="download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4"/></symbol>
 </svg>
-<header><div class="wrap line">
-  <div class="brand">
-    <svg width="42" height="38" viewBox="0 0 42 38" aria-hidden="true"><path fill="#5cebc4" d="M1 32 13 6h8L9 32zm13 0L26 6l15 13z"/><path fill="#0f161a" d="m25 23 3-7 4 3z"/></svg>
-    <b>CS DEMO <span>STUDIO</span></b>
+<header class="app-header"><div class="wrap header-bar">
+  <div class="header-navigation">
+    <a class="brand" href="#csdm" id="home-link">
+      <img src="icons/reco-48.png" width="31" height="31" alt="">
+      <b>Reco</b>
+    </a>
+    <nav class="studio-nav" aria-label="工作区">
+      <a href="#csdm" id="nav-csdm"><svg><use href="#layers"/></svg>录像库</a>
+      <a href="#edit" id="nav-edit"><svg><use href="#timeline"/></svg>录制工作台</a>
+      <a href="#settings" id="nav-settings"><svg><use href="#tune"/></svg>设置</a>
+    </nav>
   </div>
-  <nav class="studio-nav" aria-label="工作区">
-    <a href="#csdm" id="nav-csdm"><svg><use href="#layers"/></svg>CS:DM 录像库</a>
-    <a href="#edit" id="nav-edit"><svg><use href="#timeline"/></svg>击杀剪辑</a>
-  </nav>
-  <div id="hlae" class="line" aria-label="录制工具更新">
-    <a href="https://github.com/advancedfx/advancedfx/releases/latest" title="查看 HLAE 官方发布页" target="_blank" rel="noopener"><i></i>HLAE <span id="hlae-version"></span></a>
-    <div class="tool-checks">
-      <span id="hlae-status" role="status">启动时自动更新</span>
-      <div id="tool-status" role="status">
-        <a id="manager-version" href="https://github.com/akiver/cs-demo-manager/releases/latest" target="_blank" rel="noopener">CS:DM</a>
-        <a id="s2-version" href="https://github.com/jhohen217/S2DVR-DemoTools/releases/latest" target="_blank" rel="noopener">S2DVR</a>
-      </div>
-    </div>
-    <button id="hlae-check" class="ghost" disabled><svg><use href="#refresh"/></svg><span id="check-label">检查中…</span></button>
+  <div class="header-tools">
+  <details class="theme-picker" id="theme-picker">
+    <summary class="ghost"><span id="theme-current">跟随系统</span></summary>
+    <fieldset aria-label="外观模式">
+      <label><input type="radio" name="theme" value="system" checked><span>跟随系统</span></label>
+      <label><input type="radio" name="theme" value="schedule"><span>按时间<small>07:00–19:00 日间</small></span></label>
+      <label><input type="radio" name="theme" value="light"><span>日间模式</span></label>
+      <label><input type="radio" name="theme" value="dark"><span>夜间模式</span></label>
+    </fieldset>
+  </details>
+
   </div>
 </div></header>
+<script src="theme.js"></script>
 <main class="wrap csdm-library" id="csdm-library" hidden>
-  <div class="line heading">
-    <div><h1>CS:DM 录像库</h1><p id="csdm-status" role="status">正在连接本机助手…</p></div>
+  <div class="heading library-heading">
+    <p class="library-subtitle">CS2 比赛录像</p>
+    <h1>录像库</h1>
+    <p id="csdm-status" role="status">正在连接本机助手…</p>
     <div class="version-actions">
       <button id="csdm-refresh" class="ghost"><svg><use href="#refresh"/></svg>刷新录像库</button>
       <button id="csdm-export" class="ghost" disabled><svg><use href="#download"/></svg>导出比赛数据</button>
+      <p id="csdm-export-status" role="status"></p>
     </div>
   </div>
   <div class="csdm-layout">
-    <section class="panel csdm-catalog" aria-label="录像">
+    <section class="panel library-usage" aria-labelledby="library-usage-heading">
+      <div class="library-card-head"><h2 id="library-usage-heading">录像用量</h2><p>当前筛选结果</p></div>
+      <dl class="library-metrics">
+        <div><dt>Demo 数量</dt><dd><span id="library-count"></span><small>份</small></dd></div>
+        <div><dt>Demo 时长</dt><dd><span id="library-duration"></span><small>分钟</small></dd></div>
+        <div><dt>文件大小</dt><dd><span id="library-size"></span><small id="library-size-unit">MB</small></dd></div>
+      </dl>
+    </section>
+    <section class="panel library-calendar" aria-labelledby="library-calendar-heading">
+      <div class="line library-card-head">
+        <h2 id="library-calendar-heading">日历</h2>
+        <button id="library-period-all" class="ghost" type="button" aria-pressed="true">全部日期</button>
+      </div>
+      <div id="library-month-nav" class="line library-month" hidden>
+        <button id="library-month-prev" class="ghost library-calendar-arrow" type="button" aria-label="上一个有 Demo 的月份"></button>
+        <details id="library-month-picker">
+          <summary id="library-month-label" aria-label="选择月份"><span></span></summary>
+          <div class="library-month-menu">
+            <div class="line library-month-year">
+              <button id="library-year-prev" class="ghost library-calendar-arrow" type="button" aria-label="上一个有 Demo 的年份"></button>
+              <strong id="library-year-label" aria-live="polite"></strong>
+              <button id="library-year-next" class="ghost library-calendar-arrow" type="button" aria-label="下一个有 Demo 的年份"></button>
+            </div>
+            <div id="library-month-options" role="group" aria-label="月份"></div>
+            <button id="library-month-latest" class="ghost" type="button">最新有录像月份</button>
+          </div>
+        </details>
+        <button id="library-month-next" class="ghost library-calendar-arrow" type="button" aria-label="下一个有 Demo 的月份"></button>
+      </div>
+      <div id="library-calendar-grid" hidden>
+        <div class="library-weekdays" aria-hidden="true"><span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span><span>日</span></div>
+        <div id="library-days" role="group" aria-label="按天筛选录像"></div>
+      </div>
+      <p id="library-day-label" aria-live="polite"></p>
+    </section>
+    <section class="panel csdm-catalog" aria-labelledby="csdm-catalog-heading">
+      <div class="line library-card-head">
+        <div><h2 id="csdm-catalog-heading">Demo 列表</h2><p>已导入的录像</p></div>
+        <button id="csdm-select-page" class="plain" type="button" disabled>全选本页录像</button>
+      </div>
       <div class="csdm-filters">
         <input type="search" id="csdm-search" placeholder="搜索录像、地图或路径" aria-label="搜索录像库">
-        <select id="csdm-tag-filter" aria-label="按标签筛选"><option value="">全部标签</option></select>
-        <select id="csdm-sort" aria-label="录像排序">
-          <option value="date-desc">时间从新到旧</option>
-          <option value="date-asc">时间从旧到新</option>
-          <option value="name-asc">名称升序</option>
-          <option value="name-desc">名称降序</option>
-        </select>
+        <div class="csdm-select"><select id="csdm-tag-filter" aria-label="按标签筛选"><option value="">全部标签</option></select></div>
+        <div class="csdm-select">
+          <select id="csdm-sort" aria-label="录像排序">
+            <option value="date-desc">时间从新到旧</option>
+            <option value="date-asc">时间从旧到新</option>
+            <option value="name-asc">名称升序</option>
+            <option value="name-desc">名称降序</option>
+          </select>
+        </div>
+        <div class="csdm-select">
+          <select id="csdm-size-filter" aria-label="按文件大小筛选">
+            <option value="">全部大小</option>
+            <option value="small">小于 100 MB</option>
+            <option value="medium">100–499 MB</option>
+            <option value="large">500 MB 及以上</option>
+          </select>
+        </div>
       </div>
       <div class="line csdm-list-tools">
-        <button id="csdm-select-page" class="plain" type="button" disabled>全选本页录像</button>
         <span id="csdm-count"></span>
       </div>
-      <ul id="csdm-entries"></ul>
-      <p id="csdm-empty" hidden></p>
+      <div class="csdm-results">
+        <ul id="csdm-entries"></ul>
+        <p id="csdm-empty" hidden></p>
+      </div>
       <div id="csdm-pages" class="line" role="group" aria-label="录像库分页" hidden>
         <button id="csdm-prev" class="ghost">上一页</button>
         <div class="csdm-page-settings">
-          <label for="csdm-page-size">每页
-            <select id="csdm-page-size" aria-label="每页显示数量">
-              <option value="12" selected>12</option>
-              <option value="24">24</option>
-              <option value="48">48</option>
-              <option value="96">96</option>
-            </select>
-            张
-          </label>
           <span id="csdm-page" aria-live="polite"></span>
         </div>
         <button id="csdm-next" class="ghost">下一页</button>
       </div>
     </section>
-    <aside class="panel csdm-tags" aria-labelledby="csdm-tags-heading">
-      <h2 id="csdm-tags-heading">管理标签</h2>
-      <div class="line csdm-selection">
-        <p id="csdm-selected" aria-live="polite">请先在列表选择录像</p>
-        <button id="csdm-clear" class="plain" disabled>清空选择</button>
+    <section class="panel library-record" id="library-record" aria-labelledby="library-record-heading" hidden>
+      <div class="line library-card-head">
+        <div><h2 id="library-record-heading">录制状态</h2><p>剪辑采集进度</p></div>
+        <span class="library-record-state"><i></i><span id="library-record-state" role="status">待录制</span></span>
       </div>
-      <label for="csdm-tag">要应用或移除的标签</label>
-      <select id="csdm-tag" disabled><option value="">请选择标签</option></select>
-      <div class="csdm-tag-actions">
-        <button id="csdm-add-tag" class="primary" disabled>应用到所选</button>
-        <button id="csdm-remove-tag" class="ghost" disabled>从所选移除</button>
+      <div class="library-clock"><span id="library-record-clock"></span><small>已用时间</small></div>
+      <p id="library-record-detail">在剪辑页选好镜头，即可录制。</p>
+      <div class="line library-record-actions">
+        <a href="#edit" class="ghost">打开剪辑 <span aria-hidden="true">↗</span></a>
+        <button type="button" id="library-record-start" class="ghost" disabled>正式录制</button>
+      </div>
+    </section>
+    <section class="panel library-batch" id="library-batch" aria-labelledby="library-batch-heading" hidden>
+      <div class="line library-card-head">
+        <div><h2 id="library-batch-heading">预录制</h2><p id="library-batch-format"></p></div>
+        <span id="library-batch-selection"></span>
+      </div>
+      <div class="library-batch-body">
+        <div>
+          <h3>常用玩家</h3>
+          <div id="library-batch-players" role="group" aria-label="选择常用 SteamID64"></div>
+          <p id="library-batch-no-players" hidden>在设置中添加常用玩家后，即可在这里选人。</p>
+        </div>
+        <dl class="library-metrics">
+          <div><dt>预计采集</dt><dd><span id="library-batch-duration"></span><small>分钟</small></dd></div>
+          <div><dt>预计成片大小</dt><dd><span id="library-batch-size"></span><small id="library-batch-unit">MB</small></dd></div>
+        </dl>
+      </div>
+      <div class="line">
+        <p id="library-batch-status" role="status">先选本页 Demo 和玩家，再计算预估。</p>
+        <div class="csdm-tag-actions">
+          <button id="library-batch-estimate" class="ghost" type="button" disabled>计算预估</button>
+          <button id="library-batch-start" class="primary" type="button" disabled>开始预录制</button>
+        </div>
+      </div>
+      <ul id="library-batch-results" hidden></ul>
+    </section>
+    <aside class="panel csdm-tags" aria-labelledby="csdm-tags-heading">
+      <div class="csdm-tag-overview">
+        <div class="library-card-head"><h2 id="csdm-tags-heading">文件管理</h2><p>批量管理标签</p></div>
+        <div class="line csdm-selection">
+          <p id="csdm-selected" aria-live="polite">请先在列表选择录像</p>
+          <button id="csdm-clear" class="plain" disabled>清空选择</button>
+        </div>
+      </div>
+      <div class="csdm-tag-edit">
+        <label for="csdm-tag">要应用或移除的标签</label>
+        <div class="csdm-select"><select id="csdm-tag" disabled><option value="">请选择标签</option></select></div>
+        <div class="csdm-tag-actions">
+          <button id="csdm-add-tag" class="primary" disabled>应用到所选</button>
+          <button id="csdm-remove-tag" class="ghost" disabled>从所选移除</button>
+        </div>
       </div>
       <form id="csdm-create-tag">
         <label for="csdm-tag-name">新建标签</label>
-        <div class="csdm-tag-fields">
-          <input id="csdm-tag-name" type="text" placeholder="例如 已观看" maxlength="40" required>
-          <input id="csdm-tag-color" type="color" value="#66e7c3" aria-label="标签颜色">
+        <input id="csdm-tag-name" type="text" placeholder="例如 已观看" maxlength="40" required>
+        <div class="csdm-tag-actions">
+          <button id="csdm-create" class="ghost" type="submit" disabled>新建标签</button>
+          <fieldset class="csdm-tag-colors" aria-label="标签颜色">
+            <label title="鼠尾草绿" style="--tag-color:#7ea387"><input type="radio" name="csdm-tag-color" value="#7ea387" aria-label="鼠尾草绿" checked><span></span></label>
+            <label title="雾蓝" style="--tag-color:#789eb6"><input type="radio" name="csdm-tag-color" value="#789eb6" aria-label="雾蓝"><span></span></label>
+            <label title="薰衣草紫" style="--tag-color:#a58cba"><input type="radio" name="csdm-tag-color" value="#a58cba" aria-label="薰衣草紫"><span></span></label>
+            <label title="玫瑰粉" style="--tag-color:#c68193"><input type="radio" name="csdm-tag-color" value="#c68193" aria-label="玫瑰粉"><span></span></label>
+            <label title="陶土橙" style="--tag-color:#cb8a63"><input type="radio" name="csdm-tag-color" value="#cb8a63" aria-label="陶土橙"><span></span></label>
+            <label title="蜂蜜黄" style="--tag-color:#c4a052"><input type="radio" name="csdm-tag-color" value="#c4a052" aria-label="蜂蜜黄"><span></span></label>
+          </fieldset>
         </div>
-        <button id="csdm-create" class="ghost" type="submit" disabled>新建标签</button>
       </form>
       <p id="csdm-tag-status" role="status"></p>
-      <p id="csdm-export-status" role="status"></p>
-      <section id="csdm-details" class="csdm-details" aria-labelledby="csdm-details-heading" hidden>
-        <h2 id="csdm-details-heading">录像详情</h2>
-        <select id="csdm-detail-demo" aria-label="查看所选录像的详情" hidden></select>
-        <strong id="csdm-detail-name"></strong>
-        <p id="csdm-detail-status" role="status"></p>
-        <button id="csdm-detail-retry" class="plain" type="button" hidden>重试读取详情</button>
-        <div id="csdm-detail-content" hidden>
-          <p id="csdm-detail-counts"></p>
-          <small id="csdm-detail-preview"></small>
-          <ol id="csdm-detail-kills"></ol>
-        </div>
-      </section>
+      <label class="library-batch-toggle" for="library-batch-mode"><input id="library-batch-mode" type="checkbox" role="switch">批量预录制</label>
     </aside>
   </div>
 </main>
 <main class="wrap" id="editor-page">
-  <div class="line heading"><h1>击杀剪辑</h1>
+  <div class="line heading"><div><p class="library-subtitle">选镜头，录成片</p><h1>录制工作台</h1></div>
     <div class="line summary"><span id="quality"></span><span id="rate"></span>
       <button id="open" class="ghost" hidden><svg><use href="#upload"/></svg>更换 Demo</button>
     </div>
@@ -128,9 +212,8 @@
   <div class="layout">
     <div class="editor">
       <input hidden type="file" id="file" accept=".dem">
-      <section class="panel hero" id="drop">
+      <section class="panel demo-card hero" id="drop">
         <div class="hero-copy">
-          <div class="eyebrow"><i></i> CS2 &nbsp; / &nbsp; DEMO</div>
           <h2 id="message" role="status">导入比赛录像</h2>
           <p>选择 .dem 文件，自动读取路径、玩家 ID 和击杀镜头。也可直接拖入。</p>
           <button id="choose" class="primary"><svg><use href="#upload"/></svg>选择 Demo</button>
@@ -139,151 +222,130 @@
         <small class="local"><svg><use href="#lock"/></svg>仅在本机解析</small>
       </section>
       <div id="work" hidden>
-        <section class="panel match">
-          <div class="line"><h2 id="match"></h2><span id="stats"></span></div>
-          <p id="version"></p>
-          <div class="runtime" id="runtime">
-            <div class="line"><strong id="game-status" role="status"></strong>
-              <div class="version-actions">
-                <button id="game-install" class="ghost" hidden>下载离线版</button>
-                <button id="game-depot-help" class="ghost" aria-expanded="false" aria-controls="game-depots" hidden>通过 Steam 下载历史版</button>
-                <a id="game-hlae-manual" class="ghost" target="_blank" rel="noopener" hidden>下载匹配的 HLAE ↗</a>
-                <button id="game-steam" class="ghost" hidden>使用 Steam 版</button>
-                <button id="game-folder" class="plain">选择下载目录</button>
-                <button id="game-select" class="plain">选择离线版</button>
-                <button id="game-refresh" class="plain">重新检测</button>
+        <section class="panel demo-card match" id="match-card">
+          <div id="match-content">
+            <div class="line"><h2 id="match"></h2><span id="stats"></span></div>
+            <p id="version"></p>
+            <div class="runtime" id="runtime">
+              <div class="line"><strong id="game-status" role="status"></strong>
+                <div class="version-actions">
+                  <button id="game-steam" class="ghost" hidden>使用 Steam 当前版</button>
+                  <button id="game-refresh" class="plain">重新检测</button>
+                </div>
               </div>
-            </div>
-            <div id="game-pair"></div>
-            <div id="game-note"></div>
-            <details id="game-details"><summary>程序路径</summary><div id="game-paths"></div></details>
-            <section id="game-depots" hidden aria-label="Steam 历史版本下载">
-              <p id="game-depot-version"></p>
-              <p>在 SteamDB 查找同一构建的两个 Manifest ID。查看较早的记录需要登录 SteamDB。</p>
-              <a id="game-depot-build" href="https://steamdb.info/patchnotes/13439412/" target="_blank" rel="noopener" hidden>查看 2024 年 2 月 13 日的构建记录 ↗</a>
-              <div class="depot-row">
-                <a href="https://steamdb.info/depot/2347770/manifests/" target="_blank" rel="noopener">主文件 2347770 ↗</a>
-                <input id="game-depot-common" inputmode="numeric" maxlength="20" autocomplete="off" aria-label="主文件 Manifest ID" placeholder="Manifest ID">
-                <button id="game-depot-copy-common" class="ghost" disabled>复制主文件命令</button>
-              </div>
-              <div class="depot-row">
-                <a href="https://steamdb.info/depot/2347771/manifests/" target="_blank" rel="noopener">Windows 文件 2347771 ↗</a>
-                <input id="game-depot-windows" inputmode="numeric" maxlength="20" autocomplete="off" aria-label="Windows 文件 Manifest ID" placeholder="Manifest ID">
-                <button id="game-depot-copy-windows" class="ghost" disabled>复制 Windows 命令</button>
-              </div>
-              <p>在 Steam 控制台逐条粘贴命令。等两条命令均显示 Depot download complete 后，再导入文件。</p>
-              <div class="version-actions">
-                <a href="steam://open/console" class="ghost">打开 Steam 控制台</a>
-                <button id="game-depot-import" class="ghost" disabled>导入已下载的版本</button>
-              </div>
-              <p id="game-depot-status" role="status"></p>
-            </section>
+              <div id="game-pair"></div>
+        <details id="version-tools" hidden>
+          <summary>客户端与版本</summary>
+          <div class="version-actions">
+            <button id="game-select" class="plain" type="button">选择离线版</button>
+            <button type="button" id="game-install" class="ghost" hidden>下载离线版</button>
+            <button type="button" id="game-depot-help" class="ghost" aria-expanded="false" aria-controls="game-depots" hidden>通过 Steam 下载历史版</button>
+            <a id="game-hlae-manual" class="ghost" target="_blank" rel="noopener" hidden>下载匹配的 HLAE ↗</a>
           </div>
-          <div id="track"></div>
-          <div class="line ticks"><span>00:00</span><span id="duration"></span></div>
-        </section>
-        <section class="panel roster">
-          <div class="line"><h2><svg><use href="#users"/></svg>录制玩家</h2><span id="player-summary" role="status"></span></div>
-          <fieldset id="picker">
-            <div class="player-tools">
-              <input type="search" id="search" placeholder="搜索昵称或 SteamID64" aria-label="筛选本场玩家">
-              <button class="ghost" id="all">全选可录玩家</button><button class="plain" id="none">清空选择</button>
+          <small id="game-hlae-folder" hidden></small>
+          <section id="game-depots" hidden aria-label="Steam 历史版本下载">
+            <p id="game-depot-version"></p>
+            <p>在 SteamDB 查找同一构建的两个 Manifest ID。查看较早的记录需要登录 SteamDB。</p>
+            <a id="game-depot-build" href="https://steamdb.info/patchnotes/13439412/" target="_blank" rel="noopener" hidden>查看 2024 年 2 月 13 日的构建记录 ↗</a>
+            <div class="depot-row">
+              <a href="https://steamdb.info/depot/2347770/manifests/" target="_blank" rel="noopener">主文件 2347770 ↗</a>
+              <input id="game-depot-common" inputmode="numeric" maxlength="20" autocomplete="off" aria-label="主文件 Manifest ID" placeholder="Manifest ID">
+              <button id="game-depot-copy-common" class="ghost" disabled>复制主文件命令</button>
             </div>
-            <div id="players" role="group" aria-label="本场玩家"></div>
-            <div class="line"><p id="player-note"></p><button class="plain" id="remember">将所选设为常用</button></div>
-          </fieldset>
-        </section>
-        <section class="panel cuts">
-          <div class="line"><h2><svg><use href="#layers"/></svg>镜头列表</h2><button class="ghost" id="save"><svg><use href="#download"/></svg>导出计划</button></div>
-          <fieldset id="clip-picker" aria-label="选择录制镜头">
-            <div id="clip-tools" hidden>
-              <button class="ghost" id="clip-all">全选镜头</button>
-              <button class="ghost" id="clip-multi" title="仅选包含两次或更多击杀的镜头">只选 2K+</button>
-              <button class="plain" id="clip-invert">反选</button>
-              <button class="plain" id="clip-none">清空镜头</button>
+            <div class="depot-row">
+              <a href="https://steamdb.info/depot/2347771/manifests/" target="_blank" rel="noopener">Windows 文件 2347771 ↗</a>
+              <input id="game-depot-windows" inputmode="numeric" maxlength="20" autocomplete="off" aria-label="Windows 文件 Manifest ID" placeholder="Manifest ID">
+              <button id="game-depot-copy-windows" class="ghost" disabled>复制 Windows 命令</button>
             </div>
-            <p id="count" role="status"></p>
-            <div id="clips"></div>
-          </fieldset>
-        </section>
-        <section class="panel recording">
-          <h2>录制到本机</h2>
-          <p id="targets"></p>
-          <p>每位玩家单独输出，使用上方选定的 CS2 客户端和 HLAE。</p>
-          <div id="path" aria-label="录像来源"></div>
-          <button class="ghost" id="export"><svg><use href="#download"/></svg>导出 CS:DM 配置</button>
+            <p>在 Steam 控制台逐条粘贴命令。等两条命令均显示 Depot download complete 后，再导入文件。</p>
+            <div class="version-actions">
+              <a href="steam://open/console" class="ghost">打开 Steam 控制台</a>
+              <button id="game-depot-import" class="ghost" disabled>导入已下载的版本</button>
+            </div>
+            <p id="game-depot-status" role="status"></p>
+          </section>
+        </details>
+            </div>
+            <div class="shot-timeline">
+              <div id="track" role="group" aria-label="Demo 镜头时间轴"></div>
+              <div id="track-selection" role="status" hidden>
+                <span></span><small></small><div id="track-events" aria-hidden="true"></div>
+              </div>
+            </div>
+            <div class="line ticks"><span>00:00</span><span id="duration"></span></div>
+          </div>
+          <div class="demo-placeholder" id="demo-placeholder" hidden>
+            <div class="placeholder-lines" aria-hidden="true"><span></span><span></span></div>
+            <div class="import-progress" id="import-progress" role="status"></div>
+            <div class="placeholder-track" aria-hidden="true"></div>
+          </div>
         </section>
       </div>
-      <section class="panel preview" id="preview">
-        <div class="line"><h2><svg><use href="#timeline"/></svg>单杀时间轴</h2><span class="caption">实时预览</span></div>
-        <div class="ruler">
-          <div id="playhead"><svg><use href="#scope"/></svg></div>
-          <div class="scale"></div>
-          <div class="segments"><div id="lead"></div><div id="tail"></div></div>
-          <div class="line times"><span id="left-time"></span><span id="right-time"></span></div>
+      <section class="panel recording" id="recording-card" data-state="idle">
+        <div class="line"><h2>录制状态</h2><span id="recording-state">待导入 Demo</span></div>
+        <p id="targets"></p>
+        <dl class="record-estimates">
+          <div><dt>预计成片</dt><dd><span id="record-duration"></span><small>秒</small></dd></div>
+          <div><dt>预览大小</dt><dd><span id="record-preview-size"></span><small id="record-preview-unit">MB</small></dd></div>
+          <div><dt>正式大小</dt><dd><span id="record-size"></span><small id="record-size-unit">MB</small></dd></div>
+        </dl>
+        <small id="record-estimate-note">容量随画面和编码变化。</small>
+        <small id="preview-format"></small>
+        <div class="record-buttons">
+          <button id="record-preview" type="button" class="record-preview" disabled>录制预览</button>
+          <button id="record" type="button" class="primary" disabled>正式录制</button>
         </div>
-        <div class="metrics">
-          <div><small>单杀成片</small><strong id="seconds"></strong> 秒</div>
-          <div><small>覆盖 Tick</small><strong id="ticks"></strong> ticks</div>
-          <div><small>预计帧数</small><strong id="frames"></strong> 帧</div>
-        </div>
-        <div id="hint"></div>
+        <p id="status" role="status"></p>
+        <details id="record-details" hidden><summary>路径与导出</summary>
+        <div id="path" aria-label="录像来源"></div>
+        <button class="ghost" id="export"><svg><use href="#download"/></svg>导出 CS:DM 配置</button>
+        </details>
       </section>
     </div>
-    <aside class="panel controls">
-      <div class="line"><h2><svg><use href="#tune"/></svg>录制设置</h2><button id="reset" class="plain"><svg><use href="#reset"/></svg>恢复默认</button></div>
-      <section class="favorites">
-        <div class="line"><h3><label for="id-input">常用 SteamID64</label></h3><button id="forget" class="plain" hidden>移除常用</button></div>
-        <form id="id-form" autocomplete="off"><fieldset id="id-editor" disabled>
-          <input id="id-input" placeholder="输入 17 位 ID，多个用逗号分隔" maxlength="2400" spellcheck="false">
-          <button class="ghost" id="match-ids">保存并匹配</button>
-        </fieldset></form>
-        <small id="id-message" role="status"></small>
+    <div class="editor clip-column">
+      <section class="panel roster">
+        <div class="line"><h2><svg><use href="#users"/></svg>录制玩家</h2><span id="player-summary" role="status"></span></div>
+        <fieldset id="picker" hidden>
+          <div class="player-tools">
+            <input type="search" id="search" placeholder="搜索昵称或 SteamID64" aria-label="筛选本场玩家">
+            <button class="ghost" id="all">全选可录玩家</button><button class="plain" id="none">清空选择</button>
+          </div>
+          <div id="players" role="group" aria-label="本场玩家"></div>
+          <div class="roster-actions"><button type="button" class="ghost" id="remember">将所选设为常用</button></div>
+        </fieldset>
+        <div id="picker-placeholder">
+          <p class="placeholder-heading">等待 Demo 玩家数据</p>
+          <div class="roster-placeholder-bar" aria-hidden="true"><span></span><span></span><span></span></div>
+          <div class="roster-placeholder-grid" aria-hidden="true"></div>
+        </div>
       </section>
+      <section class="panel cuts">
+        <div class="line"><h2><svg><use href="#layers"/></svg>镜头列表</h2><button class="ghost" id="save" disabled><svg><use href="#download"/></svg>导出计划</button></div>
+        <fieldset id="clip-picker" hidden aria-label="选择录制镜头">
+          <div id="clip-tools" hidden>
+            <button class="ghost" id="clip-all">全选镜头</button>
+            <button class="ghost" id="clip-multi" title="仅选包含两次或更多击杀的镜头">只选 2K+</button>
+            <button class="plain" id="clip-invert">反选</button>
+            <button class="plain" id="clip-none">清空镜头</button>
+          </div>
+          <p id="count" role="status"></p>
+          <div id="clips"></div>
+        </fieldset>
+        <div class="clip-placeholder" id="clip-picker-placeholder">
+          <p class="placeholder-heading">等待 Demo 镜头数据</p>
+          <div class="clip-placeholder-list" aria-hidden="true">
+            <span></span><span></span><span></span><span></span><span></span><span></span>
+            <span></span><span></span><span></span><span></span><span></span><span></span>
+          </div>
+        </div>
+      </section>
+    </div>
+    <aside class="panel controls workbench-controls">
+      <div class="line"><h2><svg><use href="#tune"/></svg>录制参数</h2><button id="reset" class="plain"><svg><use href="#reset"/></svg>恢复默认</button></div>
       <form id="settings" autocomplete="off">
       <fieldset id="params" disabled>
-        <section class="output-folders">
-          <h3>录制目录</h3>
-          <label for="preview-folder">低分辨率预览目录</label>
-          <div class="folder-picker">
-            <input id="preview-folder" name="previewFolder" readonly placeholder="默认使用正式目录下的 Preview">
-            <button id="pick-preview-folder" type="button" class="ghost" aria-label="选择低分辨率预览目录">选择</button>
-          </div>
-          <label for="recording-folder">正式录制目录</label>
-          <div class="folder-picker">
-            <input id="recording-folder" name="recordingFolder" readonly placeholder="默认使用系统视频目录">
-            <button id="pick-recording-folder" type="button" class="ghost" aria-label="选择正式录制目录">选择</button>
-          </div>
-          <small id="preview-format"></small>
-          <div class="record-buttons">
-            <button id="record-preview" type="button" class="record-preview" disabled>录制预览</button>
-            <button id="record" type="button" class="primary" disabled>正式录制</button>
-          </div>
-          <p id="status" role="status"></p>
-        </section>
-        <section class="pov">
-          <h3><label for="pov-mode">录制视角</label><span id="pov-state"></span></h3>
-          <select id="pov-mode" name="povMode" aria-describedby="pov-note">
-            <option value="auto">自动 · 优先原生第一人称观战</option>
-            <option value="fixed">固定 POV · 实验性</option>
-            <option value="mod">增强 POV · WangChuDi</option>
-            <option value="spectator">第一人称观战</option>
-          </select>
-          <small id="pov-note" role="status"></small>
-          <div id="pov-options" class="pair">
-            <label class="wide" for="pov-hud">玩家 HUD</label>
-            <select class="wide" name="povHud" id="pov-hud">
-              <option value="center">底部状态 · 玩家 / 武器 / 血量 / 护甲</option>
-              <option value="hidden">隐藏 HUD</option>
-              <option value="full">完整 HUD</option>
-            </select>
-            <label class="wide">阵亡时结束镜头<input type="checkbox" name="povStopAtDeath" role="switch"></label>
-          </div>
-        </section>
-        <section class="version-mode">
-          <label>自动匹配 CS2 版本<input type="checkbox" name="autoVersion" role="switch" aria-describedby="version-mode-note"></label>
-          <small id="version-mode-note"></small>
-        </section>
+        <input type="hidden" name="povMode">
+        <input type="hidden" name="povHud">
         <section>
           <h3>镜头时长 <span>秒</span></h3>
           <div class="pair">
@@ -348,8 +410,7 @@
               </div>
             </div>
           </div>
-          <details>
-            <summary>准星</summary>
+          <div class="crosshair-settings">
             <label for="crosshair-mode">准星来源</label>
             <select id="crosshair-mode" name="crosshairMode">
               <option value="purple">Purp1e · Demo 准星</option><option value="cfg">导入准星 CFG</option>
@@ -372,32 +433,41 @@
               <label>中心点<input type="checkbox" name="crosshairDot" role="switch"></label>
               <label>描边<input type="checkbox" name="crosshairOutline" role="switch"></label>
             </div>
-          </details>
-          <div class="switches">
-            <label>显示玩家信息<input type="checkbox" name="showPlayerInfo" role="switch"></label>
-            <label>附带 SteamID64<input type="checkbox" name="showPlayerSteamId" role="switch"></label>
-          </div>
-          <small id="pov-card-note" hidden>由 CS2 显示原生玩家信息。</small>
-          <div id="badge-options">
-            <label for="badge-position">玩家信息位置</label>
-            <select id="badge-position" name="playerInfoPosition">
-              <option value="bottom-left">左下角</option>
-              <option value="bottom-right">右下角</option>
-              <option value="top-left">左上角</option>
-            </select>
-            <div id="badge-preview" aria-label="玩家信息预览"><span id="badge-label"></span></div>
-            <small id="badge-note">显示当前录制玩家的昵称，位置与开关会自动保存。</small>
           </div>
         </section>
         <section>
           <h3>录制选项</h3>
           <div class="switches">
+            <label>仿POV<input type="checkbox" id="pov-toggle" role="switch" aria-describedby="pov-note"></label>
+            <label>阵亡时结束镜头<input type="checkbox" name="povStopAtDeath" role="switch"></label>
             <label>游戏声音<input type="checkbox" name="recordAudio" role="switch"></label>
             <label>玩家语音<input type="checkbox" name="playerVoicesEnabled" role="switch"></label>
             <label>X 光透视<input type="checkbox" name="showXRay" role="switch"></label>
             <label>显示助攻<input type="checkbox" name="showAssists" role="switch"></label>
             <label>隐藏其他 HUD<input type="checkbox" name="showOnlyDeathNotices" role="switch"></label>
-            <label>合并输出<input type="checkbox" name="concatenateSequences" role="switch"></label>
+            <label>移除击杀条平台标签<input type="checkbox" name="stripPlatformTags" role="switch" aria-describedby="platform-tags-note"></label>
+          </div>
+          <small id="pov-note" class="option-note" role="status"></small>
+          <small class="option-note">显示助攻也适用于透明击杀层。</small>
+          <small id="platform-tags-note" class="option-note">清理透明击杀层及合成画面中的 5E-Player、B5-Player 前缀。</small>
+          <div class="launch-options">
+            <h3>启动项</h3>
+            <label class="launch-inherit">沿用 CS Demo Manager 启动项<input type="checkbox" name="useCsdmLaunch" role="switch"></label>
+            <label for="launch-args">附加启动指令</label>
+            <input id="launch-args" name="launchArgs" maxlength="4096" placeholder="+worldwide" spellcheck="false" aria-describedby="launch-args-note">
+            <small id="launch-args-note">附加指令在 CS:DM 启动项之后，录制 CFG 在打开 Demo 前执行。</small>
+            <span id="launch-cfg-label">录制 CFG</span>
+            <div class="launch-file" role="group" aria-labelledby="launch-cfg-label">
+              <input id="launch-cfg-file" type="file" accept=".cfg" hidden>
+              <span id="launch-cfg-name" aria-live="polite">未选择 CFG</span>
+              <button id="launch-cfg-pick" type="button" aria-describedby="launch-cfg-status">
+                <svg aria-hidden="true"><use href="#upload"/></svg><span>导入 CFG</span>
+              </button>
+              <button id="launch-cfg-clear" type="button" class="plain" aria-label="移除录制 CFG" hidden>移除</button>
+            </div>
+            <input type="hidden" name="launchCfg">
+            <input type="hidden" name="launchCfgName">
+            <small id="launch-cfg-status" role="status"></small>
           </div>
         </section>
       </fieldset>
@@ -406,7 +476,85 @@
       <details class="storage"><summary><svg><use href="#disk"/></svg><span id="saved" role="status">读取配置中…</span></summary><div id="location"></div></details>
     </aside>
   </div>
-  <footer class="line"><span>CS DEMO STUDIO　/　0.9.0</span><a href="https://github.com/advancedfx/advancedfx/wiki/Old-HLAE-versions-for-specific-CS2-versions" target="_blank" rel="noopener">HLAE 历史版本兼容表 ↗</a></footer>
 </main>
-<script src="plan.js"></script><script src="app.js"></script><script src="players.js"></script><script src="runtime.js"></script><script src="import.js"></script><script src="settings.js"></script><script src="hlae.js"></script><script src="csdm.js"></script>
+<main class="wrap studio-settings" id="settings-page" hidden>
+  <div class="heading"><p class="library-subtitle">目录与常用玩家</p><h1>设置</h1></div>
+  <div class="settings-layout">
+    <div class="settings-main">
+      <section class="panel output-folders tool-card">
+        <div class="line"><h2>工具目录</h2><button id="tools-detect" type="button" class="plain">重新检测</button></div>
+        <fieldset id="tools-controls">
+        <small id="tools-status" role="status"></small>
+        <ul id="tool-locations" aria-label="各工具目录"></ul>
+        </fieldset>
+      </section>
+    <fieldset class="settings-side" id="preferences" disabled>
+        <section class="panel output-folders">
+          <h2>录制目录</h2>
+          <label for="preview-folder">预览目录</label>
+          <div class="folder-picker">
+            <input id="preview-folder" name="previewFolder" form="settings" readonly placeholder="默认使用正式目录下的 Preview">
+            <button id="pick-preview-folder" type="button" class="ghost" aria-label="选择预览目录">选择</button>
+          </div>
+          <label for="recording-folder">正式录制目录</label>
+          <div class="folder-picker">
+            <input id="recording-folder" name="recordingFolder" form="settings" readonly placeholder="默认使用系统视频目录">
+            <button id="pick-recording-folder" type="button" class="ghost" aria-label="选择正式录制目录">选择</button>
+          </div>
+        </section>
+        <section class="panel version-mode">
+          <h2>版本匹配</h2>
+          <label>自动匹配 CS2 版本<input type="checkbox" name="autoVersion" form="settings" role="switch" aria-describedby="version-mode-note"></label>
+          <small id="version-mode-note" class="option-note"></small>
+          <label class="version-setting">接入 CS Demo Manager<input id="tools-csdm" type="checkbox" role="switch" checked></label>
+          <label class="version-setting">启动时自动分析 Demo<input id="tools-auto-analyze" type="checkbox" role="switch" checked aria-describedby="auto-analysis-status"></label>
+          <small id="auto-analysis-status" class="option-note" role="status"></small>
+        </section>
+      <p id="preferences-warning" role="alert"></p>
+      <p id="preferences-saved" role="status"></p>
+    </fieldset>
+    </div>
+    <div class="favorites-column">
+      <section class="panel favorites">
+        <div class="line"><h2>常用玩家</h2></div>
+        <form id="id-form" autocomplete="off"><fieldset id="id-editor" disabled>
+          <label>SteamID64<input id="id-input" placeholder="17 位数字" maxlength="2400" spellcheck="false"></label>
+          <button class="ghost" id="match-ids">添加</button>
+        </fieldset></form>
+        <small id="id-message" role="status"></small>
+        <small id="favorite-name-status" role="status" hidden></small>
+        <ul id="favorite-cards" aria-label="按录制次数排序的常用玩家" tabindex="0"></ul>
+      </section>
+    </div>
+  </div>
+  <section class="panel project-credits" aria-labelledby="project-credits-heading">
+    <h2 id="project-credits-heading">开源项目与第三方工具</h2>
+    <ul id="project-credits">
+      <li><a href="https://github.com/LaihoE/demoparser" target="_blank" rel="noopener">demoparser2</a><small>浏览器端 Demo 解析</small></li>
+      <li><a href="https://github.com/akiver/cs-demo-manager" target="_blank" rel="noopener">CS Demo Manager</a><small>录像库、分析器与回放插件</small></li>
+      <li><a href="https://github.com/advancedfx/advancedfx" target="_blank" rel="noopener">HLAE</a><small>CS2 回放与画面采集</small></li>
+      <li><a href="https://github.com/WangChuDi/advancedfx/releases/tag/prerelease-120-9d808505d42a7c1383c8a071fe14283b6bc81c57" target="_blank" rel="noopener">WangChuDi 的 HLAE POV 分支</a><small>增强第一人称观战</small></li>
+      <li><a href="https://ffmpeg.org/" target="_blank" rel="noopener">FFmpeg</a><small>视频编码、裁切、变速与透明层合成</small></li>
+      <li><a href="https://www.postgresql.org/" target="_blank" rel="noopener">PostgreSQL / libpq</a><small>连接 CS Demo Manager 的数据库</small></li>
+      <li><a href="https://github.com/Purple-CSGO/hlae-next-site" target="_blank" rel="noopener">Purp1e 的 HLAE 中文站</a><small>击杀条渲染</small></li>
+      <li><a href="https://github.com/Purple-CSGO/CS2-Config-Presets" target="_blank" rel="noopener">Purp1e 的 CS2 Config Presets</a><small>录制编码与准星预设</small></li>
+      <li><a href="https://github.com/jhohen217/S2DVR-DemoTools/releases/tag/v1.11.0" target="_blank" rel="noopener">S2DVR-DemoTools</a><small>旧 Demo 转换与校验</small></li>
+      <li><a href="https://github.com/SteamRE/DepotDownloader" target="_blank" rel="noopener">DepotDownloader</a><small>下载指定的历史版本</small></li>
+    </ul>
+  </section>
+</main>
+<footer class="wrap tool-footer">
+  <div id="hlae" class="line" aria-label="录制工具更新">
+    <a href="https://github.com/advancedfx/advancedfx/releases/latest" title="查看 HLAE 官方发布页" target="_blank" rel="noopener"><i></i>HLAE <span id="hlae-version"></span></a>
+    <div class="tool-checks">
+      <span id="hlae-status" role="status">启动时检查 HLAE</span>
+      <div id="tool-status" role="status">
+        <a id="manager-version" href="https://github.com/akiver/cs-demo-manager/releases/latest" target="_blank" rel="noopener">CS:DM</a>
+        <a id="s2-version" href="https://github.com/jhohen217/S2DVR-DemoTools/releases/latest" target="_blank" rel="noopener">S2DVR</a>
+      </div>
+    </div>
+    <button id="hlae-check" class="ghost" disabled><svg><use href="#refresh"/></svg><span id="check-label">检查中…</span></button>
+  </div>
+</footer>
+<script src="plan.js"></script><script src="app.js"></script><script src="players.js"></script><script src="runtime.js"></script><script src="import.js"></script><script src="library-ui.js"></script><script src="settings.js"></script><script src="hlae.js"></script><script src="library-batch.js"></script><script src="csdm.js"></script><script src="tools.js"></script>
 </body></html>

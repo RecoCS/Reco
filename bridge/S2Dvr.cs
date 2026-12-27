@@ -12,9 +12,11 @@ partial class Host {
     const string S2Asset="S2DVR-DemoTools-windows-x64.zip";
     const string S2Exe="s2dvr-upgrade.exe";
     const string S2Base="1.11.0";
+    const int S2MinSourceProtocol=13948, S2MaxSourceProtocol=14141;
     const string S2BaseHash="bb33f2a0a7dc8271514dff64c5ebe9be48ddcc903fa6b8a4bba0ba43959d56de";
     const string S2ZipHash="b90cadb3bbbbb47738f4ac4a8eafec72b209353515e1a1086131fec3ab95d61f";
-    static string S2Root { get { return Path.Combine(Studio,"Tools","S2DVR-versions"); } }
+    static string DefaultS2Root { get { return Path.Combine(Studio,"Tools","S2DVR-versions"); } }
+    static string S2Root { get { return ToolFolder("S2DVR")??DefaultS2Root; } }
     static string ConvertedRoot { get { return Path.Combine(Studio,"Demos","Converted"); } }
 
     static Version StableRelease(string repo){
@@ -40,17 +42,21 @@ partial class Host {
     // its original executable, even when a newer version becomes available.
     static string InstalledS2(out Version version){
         var baseline=new Version(S2Base);
-        foreach(string dir in Subfolders(S2Root,"*").Select(Path.GetFileName)
-            .Where(x=>Regex.IsMatch(x,@"^\d{1,5}\.\d{1,5}\.\d{1,5}$"))
-            .OrderByDescending(x=>new Version(x))){
-            var candidate=new Version(dir);
-            if(candidate<baseline)continue;
-            var exe=Path.Combine(S2Root,dir,S2Exe);
-            string expected=candidate==baseline?S2BaseHash:ReadGameFile(exe+".sha256");
-            if(File.Exists(exe)&&expected!=null&&HashFile(exe)==expected){
-                version=candidate;
-                return exe;
+        foreach(var root in new[]{S2Root,DefaultS2Root}.Distinct(StringComparer.OrdinalIgnoreCase)){
+            foreach(string dir in Subfolders(root,"*").Select(Path.GetFileName)
+                .Where(x=>Regex.IsMatch(x,@"^\d{1,5}\.\d{1,5}\.\d{1,5}$"))
+                .OrderByDescending(x=>new Version(x))){
+                var candidate=new Version(dir);
+                if(candidate<baseline)continue;
+                var exe=Path.Combine(root,dir,S2Exe);
+                string expected=candidate==baseline?S2BaseHash:ReadGameFile(exe+".sha256");
+                if(File.Exists(exe)&&expected!=null&&HashFile(exe)==expected){
+                    version=candidate;
+                    return exe;
+                }
             }
+            var portable=Path.Combine(root,S2Exe);
+            if(File.Exists(portable)&&HashFile(portable)==S2BaseHash){version=baseline;return portable;}
         }
         var legacy=Path.Combine(Studio,"Tools","S2DVR",S2Exe);
         if(File.Exists(legacy)&&HashFile(legacy)==S2BaseHash){version=baseline;return legacy;}
@@ -119,6 +125,8 @@ partial class Host {
             s2="S2DVR "+(local==null?"未就绪":local.ToString())+" · 更新失败 "+e.Message;
         }
         try{
+            if(!Tools.UseCsdm)
+                return new {state=failed?"warning":"ok",s2=s2,manager="CS:DM 已停用"};
             var file=FindManager();
             var latest=StableRelease("akiver/cs-demo-manager");
             if(file==null)manager="CS:DM 未安装";
@@ -131,13 +139,16 @@ partial class Host {
         return new {state=failed?"warning":"ok",s2=s2,manager=manager};
     }
 
-    internal static bool AutoUpgrade(int protocol){return protocol>=13948&&protocol<14000;}
+    internal static bool AutoUpgrade(int protocol){return protocol>=S2MinSourceProtocol&&protocol<=S2MaxSourceProtocol;}
     static bool VerifiedConversion(string path){
         if(String.IsNullOrEmpty(path)||!Path.IsPathRooted(path))return false;
         var full=Path.GetFullPath(path);
-        if(!full.StartsWith(ConvertedRoot+"\\",StringComparison.OrdinalIgnoreCase)||
-           !File.Exists(full)||!File.Exists(full+".sha256"))return false;
-        return ReadGameFile(full+".sha256")==HashFile(full)&&Protocol(full)==14155;
+        if(!full.StartsWith(ConvertedRoot+"\\",StringComparison.OrdinalIgnoreCase)&&
+           (!String.Equals(Path.GetFileName(Path.GetDirectoryName(full)),"Transferred",StringComparison.OrdinalIgnoreCase)||
+            !full.EndsWith("-S2DVR-current.dem",StringComparison.OrdinalIgnoreCase)))return false;
+        if(!File.Exists(full))return false;
+        var check=ReadGameFile(full+".sha256");
+        return check!=null&&check.Split('\n')[0].TrimEnd('\r')==HashFile(full)&&Protocol(full)==14155;
     }
     internal static string CopyName(string name){
         if(String.IsNullOrWhiteSpace(name)||name.IndexOfAny(Path.GetInvalidFileNameChars())>=0||
@@ -150,29 +161,35 @@ partial class Host {
     static string UpgradeDemo(string source,string name,Action<object> report,out string notice){
         int protocol=Protocol(source);
         notice=null;
-        if(protocol>=14000)return source;
         if(!AutoUpgrade(protocol)){
-            notice="S2DVR 不支持低于 1.39.4.8 的录像，已保留原版匹配";
+            if(protocol<S2MinSourceProtocol)
+                notice="S2DVR 不支持低于 1.39.4.8 的录像，已保留原版匹配";
             return source;
         }
         report(new {state="converting",message="正在检查 S2DVR · 原始版本 "+Patch(protocol)});
         Version version;
         string exe=EnsureS2(null,out version);
         string digest=HashFile(source);
-        string folder=Path.Combine(ConvertedRoot,version.ToString(),digest.Substring(0,24));
+        string folder=Path.Combine(Path.GetDirectoryName(source),"Transferred");
         string stem=CopyName(name);
         string path=null;
         string label="S2DVR "+version+" · "+Patch(protocol)+" → 1.41.5.5 · 当前地图";
-        CheckOfflineLocation(folder);
         Directory.CreateDirectory(folder);
-        using(var gate=new Mutex(false,@"Local\RecoDemoUpgrade-"+digest)){
+        string folderKey;
+        using(var sha=System.Security.Cryptography.SHA256.Create())
+            folderKey=BitConverter.ToString(sha.ComputeHash(System.Text.Encoding.UTF8.GetBytes(folder.ToUpperInvariant()))).Replace("-","");
+        using(var gate=new Mutex(false,@"Local\RecoDemoUpgrade-"+folderKey)){
             try{if(!gate.WaitOne(120000))throw new IOException("另一窗口正在转换同一份录像");}
             catch(AbandonedMutexException){}
             try{
                 for(int i=1;i<=100;i++){
                     path=Path.Combine(folder,stem+(i==1?"":"-"+i)+"-S2DVR-current.dem");
-                    if(!File.Exists(path))break;
-                    if(VerifiedConversion(path)){notice=label+" · 复用副本";return path;}
+                    if(!File.Exists(path)&&!File.Exists(path+".sha256"))break;
+                    var signature=ReadGameFile(path+".sha256");
+                    if(signature!=null&&signature.EndsWith("\n"+digest+" "+version,StringComparison.Ordinal)&&VerifiedConversion(path)){
+                        notice=label+" · 复用副本";
+                        return path;
+                    }
                     if(i==100)throw new IOException("转换目录下同名文件过多");
                 }
                 report(new {state="converting",message="正在转换并校验 · "+label});
@@ -184,7 +201,8 @@ partial class Host {
                     if(HashFile(source)!=digest)throw new IOException("原始 Demo 在转换期间已变化");
                     string hash=HashFile(temp);
                     File.Move(temp,path);
-                    File.WriteAllText(path+".sha256",hash);
+                    try{File.WriteAllText(path+".sha256",hash+"\n"+digest+" "+version);}
+                    catch{File.Delete(path);throw;}
                     notice=label;
                     return path;
                 }finally{File.Delete(temp);}
@@ -194,8 +212,8 @@ partial class Host {
 
     // Scope the cross-version exception to our verified current-map conversions
     // and the client/HLAE combination tested with that output.
-    static Profile ConvertedClient(bool prepare){
-        var live=Resolve(14202,prepare,true,14202,true);
+    static Profile ConvertedClient(){
+        var live=Resolve(14202,true,14202,true);
         if(!live.ready||!live.povFixed)return null;
         live.protocol=14155;
         live.demoGame=Patch(14155);
@@ -203,16 +221,16 @@ partial class Host {
         live.message="S2DVR 转换副本 · 使用 Steam 版 CS2 "+live.game+" · 已验证 Overpass 样本";
         return live;
     }
-    internal static Profile ResolveImport(int protocol,bool automatic,bool steam,string convertedPath,bool preferCurrent){
-        if(automatic&&protocol==14155&&VerifiedConversion(convertedPath)){
-            var offline=Resolve(protocol,false,true);
-            var live=ConvertedClient(false);
-            if(live!=null){
-                if(steam||(preferCurrent&&offline.exe==null))return live;
-                offline.canUseSteam=true;
-            }
-            return offline;
-        }
-        return Resolve(protocol,false,automatic,steam:steam);
+    internal static Profile PreferredImportClient(Profile offline,Profile live,bool? steam){
+        offline.canUseSteam=live.ready;
+        live.canUseOffline=offline.ready;
+        if(steam==true&&live.ready)return live;
+        if(steam==null&&!offline.ready&&(live.ready||offline.exe==null&&live.exe!=null))return live;
+        return offline;
+    }
+    internal static Profile ResolveImport(int protocol,bool automatic,bool? steam,string convertedPath){
+        var offline=Resolve(protocol,automatic);
+        var live=automatic&&protocol==14155&&VerifiedConversion(convertedPath)?ConvertedClient():null;
+        return PreferredImportClient(offline,live??Resolve(protocol,automatic,steam:true),steam);
     }
 }

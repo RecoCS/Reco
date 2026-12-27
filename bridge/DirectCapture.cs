@@ -21,12 +21,15 @@ partial class Host {
         readonly string pov;
         readonly string povHud;
         readonly Profile profile;
+        readonly CaptureStartup startup;
         readonly List<string> takes=new List<string>();
         internal const int FirstPlaybackTick=96;
 
-        internal DirectCapture(Row config,Profile profile,string encoder,string root,Row demo,string display,string audioCodec="-c:a aac -b:a 256k") {
+        internal DirectCapture(Row config,Profile profile,string encoder,string root,Row demo,string display,
+            string audioCodec="-c:a aac -b:a 256k",CaptureStartup startup=null) {
             this.config=config;
             this.profile=profile;
+            this.startup=startup;
             pov=(Value(config,"studioPov") as string)??"spectator";
             if(pov!="native"&&pov!="spectator"&&pov!="fixed"&&pov!="mod")throw new InvalidDataException("未知 POV 模式");
             if((pov=="fixed"&&!profile.povFixed)||(pov=="mod"&&!profile.povMod))
@@ -72,7 +75,8 @@ partial class Host {
                     "cl_hud_telemetry_ping_show 0","cl_trueview_show_status 0","r_show_build_info 0",
                     "mirv_streams record screen enabled 1","mirv_deathmsg clear","mirv_deathmsg filter clear"})
                     add(setup,cmd);
-                int hideHud=pov=="spectator"?Flag(sequence,"showOnlyDeathNotices"):povHud=="hidden"?1:0;
+                bool explicitHud=config.ContainsKey("studioPovHud");
+                int hideHud=!explicitHud&&pov=="spectator"?Flag(sequence,"showOnlyDeathNotices"):povHud=="hidden"?1:0;
                 add(setup,"cl_draw_only_deathnotices "+hideHud);
                 add(setup,"spec_show_xray "+Flag(sequence,"showXRay"));
                 add(setup,"mp_display_kill_assists "+Flag(sequence,"showAssists"));
@@ -87,7 +91,7 @@ partial class Host {
                 add(setup,"mirv_streams record screen settings "+preset);
                 add(setup,"mirv_streams record fps "+Convert.ToDouble(config["framerate"]).ToString(CultureInfo.InvariantCulture));
                 foreach(string cmd in ((string)sequence["cfg"]).Split(new[]{'\n'},StringSplitOptions.RemoveEmptyEntries)){
-                    if(pov!="spectator"&&cmd.StartsWith("cl_draw_only_deathnotices ",StringComparison.Ordinal))continue;
+                    if((explicitHud||pov!="spectator")&&cmd.StartsWith("cl_draw_only_deathnotices ",StringComparison.Ordinal))continue;
                     add(setup,cmd);
                 }
                 var players=(IList)sequence["playersOptions"];
@@ -99,7 +103,6 @@ partial class Host {
                                 " attackerIsLocal="+Flag(option,"highlightKill")+" block=0");
                 }
                 if(pov!="spectator"){
-                    add(setup,"spec_show_xray 0");
                     if(povHud=="center"){
                         // Keep the native health/armor/ammo panel alive. Hide
                         // the surrounding panels again after each demo seek.
@@ -139,7 +142,13 @@ partial class Host {
                 if(pov=="spectator"||pov=="native"){
                     add(start,"spec_mode 1");
                     add(start,"spec_player "+slot);
-                }else if(povHud=="hidden")add(start,"cl_draw_only_deathnotices 1");
+                }
+                // Demo seeks and POV initialization can reset these cvars.
+                add(start,"cl_draw_only_deathnotices "+hideHud);
+                add(start,"spec_show_xray "+Flag(sequence,"showXRay"));
+                add(start,"mp_display_kill_assists "+Flag(sequence,"showAssists"));
+                add(start,"tv_listen_voice_indices "+voices);
+                add(start,"tv_listen_voice_indices_h "+voices);
                 add(start,"mirv_streams record start");
                 add(end,"mirv_streams record end");
                 if(pov=="mod")add(end,"mirv_pov_mod 0");
@@ -216,8 +225,8 @@ partial class Host {
             string csgo=Path.GetFullPath(Path.Combine(Path.GetDirectoryName(profile.exe),@"..\..\csgo"));
             string gameInfo=Path.Combine(csgo,"gameinfo.gi");
             string backup=gameInfo+".backup";
-            string dll=profile.plugin=="latest"?"server.dll":"server_"+profile.plugin+".dll";
-            var plugin=Path.Combine(Path.GetDirectoryName(ManagerPath()),@"resources\static\cs2",dll);
+            var plugin=PlaybackPlugin(profile.plugin);
+            if(plugin==null)throw new FileNotFoundException("回放插件已不可用，请重新检查工具目录");
             var settings=Encoding.UTF8.GetBytes("[Ffmpeg]\nPath="+encoder+"\n");
             if(File.Exists(backup))throw new IOException("发现尚未恢复的 CS2 gameinfo.gi.backup，请结束上一次回放后再录制");
             try{
@@ -229,6 +238,8 @@ partial class Host {
                 try{
                     using(var configFile=new TemporaryFile(gameInfo,Encoding.UTF8.GetBytes(patched)))
                     using(var server=new TemporaryFile(Path.Combine(csgo,@"csdm\bin\server.dll"),File.ReadAllBytes(plugin)))
+                    using(var launchCfg=startup==null||startup.CfgFile==null?null:
+                        new TemporaryFile(Path.Combine(csgo,"cfg",startup.CfgFile),startup.Cfg))
                     using(var ffmpegIni=new TemporaryFile(Path.Combine(Path.GetDirectoryName(profile.hlaeExe),@"ffmpeg\ffmpeg.ini"),settings)){
                         // Only retry a failed loader. Never replay a session after
                         // attaching to CS2, including when the user closed the game.
@@ -256,8 +267,10 @@ partial class Host {
             // mirv_pov is read at demo initialization. Never issue spec_player
             // for a fixed POV and never treat slot 1 as the mod's on switch.
             string select=pov=="fixed"?" +mirv_pov x"+config["outputFileName"]:pov=="mod"?" +mirv_pov -1":"";
+            string extra=startup==null||String.IsNullOrEmpty(startup.Arguments)?"":" "+startup.Arguments;
+            string cfg=startup==null||startup.CfgFile==null?"":" +exec "+startup.CfgFile;
             return "-insecure -novid -width "+config["width"]+" -height "+config["height"]+
-                " "+mode+select+" +playdemo "+Arg(demo);
+                " "+mode+extra+cfg+select+" +playdemo "+Arg(demo);
         }
         void Launch(string demo) {
             string gameArgs=GameArguments(demo);

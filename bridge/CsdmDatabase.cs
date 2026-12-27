@@ -37,7 +37,7 @@ partial class Host {
                 !Int32.TryParse(port,out portNumber)||portNumber<1||portNumber>65535)
                 throw new IOException("CS:DM 数据库配置不完整");
             LoadClient(manager);
-            connection=PQconnectdb(Utf8("connect_timeout=5 application_name=CS_Demo_Studio client_encoding=UTF8 "+
+            connection=PQconnectdb(Utf8("connect_timeout=5 application_name=RecoCS client_encoding=UTF8 "+
                 "host="+Quote(host)+" port="+portNumber+" user="+Quote(user)+" password="+Quote(password)+" dbname="+Quote(database)));
             if(connection==IntPtr.Zero||PQstatus(connection)!=0){
                 Dispose();
@@ -101,9 +101,17 @@ partial class Host {
             bool separatePaths=Query("SELECT (to_regclass('public.demo_paths') IS NOT NULL)::text").Single()=="true";
             string paths=separatePaths?"SELECT p.file_path FROM public.demo_paths p WHERE p.checksum=d.checksum UNION " :"";
             var sql=@"SELECT json_build_object('checksum',d.checksum,'name',d.name,'map',d.map_name,'date',d.date,'game',d.game,
-                'analyzed',m.checksum IS NOT NULL,'kills',m.kill_count,'paths',ARRAY("+paths+
+                'analyzed',m.checksum IS NOT NULL,'kills',m.kill_count,
+                'duration',COALESCE(NULLIF(to_jsonb(m)->'duration','0'::jsonb),to_jsonb(d)->'duration'),'paths',ARRAY("+paths+
                 "SELECT to_jsonb(m)->>'demo_path')) FROM "+matchJoin+" ORDER BY d.date DESC";
             foreach(string row in Query(sql))yield return json.Deserialize<Row>(row);
+        }
+        public void SendPlayerNames(string[] ids){
+            SendRows("csdmPlayerNames",Query(@"SELECT json_build_object('id',p.steam_id::text,'name',p.name,
+                'demos',COUNT(DISTINCT p.match_checksum)) FROM public.players p
+                WHERE p.steam_id IN (SELECT value FROM json_array_elements_text($1::json))
+                AND NULLIF(BTRIM(p.name),'') IS NOT NULL GROUP BY p.steam_id,p.name
+                ORDER BY p.steam_id,COUNT(DISTINCT p.match_checksum) DESC,p.name",json.Serialize(ids)));
         }
         public void SendTags(){
             BeginRead();

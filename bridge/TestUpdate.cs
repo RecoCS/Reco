@@ -41,15 +41,19 @@ class TestUpdate {
             Assert(File.ReadAllText(file).Contains("\"speed\": \"0.25\"")&&File.ReadAllText(file).Contains("\"autoVersion\": false"),"speed and match preferences");
             prefs.Remove("feedComposite");
             prefs.Remove("feedKeepAlpha");
+            prefs.Remove("stripPlatformTags");
             prefs["feedOutput"]="intermediate";
             RecordingSettings.Handle(root,prefs);
             Assert(!(bool)prefs["feedComposite"]&&(bool)prefs["feedKeepAlpha"]&&!prefs.ContainsKey("feedOutput"),
                 "migrate prior alpha-only output");
+            Assert((bool)prefs["stripPlatformTags"],"default to removing platform tags");
             prefs["feedComposite"]=true;
+            prefs["stripPlatformTags"]=false;
             RecordingSettings.Handle(root,prefs);
             var dualOutput=serializer.Serialize(RecordingSettings.Handle(root,null));
             Assert(dualOutput.Contains("\"feedComposite\":true")&&dualOutput.Contains("\"feedKeepAlpha\":true"),
                 "persist both output options");
+            Assert(dualOutput.Contains("\"stripPlatformTags\":false"),"persist platform tag preference");
             prefs["speed"]="0";
             Reject(()=>RecordingSettings.Handle(root,prefs),"invalid speed");
             prefs["speed"]="1";
@@ -64,6 +68,9 @@ class TestUpdate {
             prefs["favoriteSteamIds"]=new []{"76561198073049527","76561197964020430"};
             RecordingSettings.Handle(root,prefs);
             Assert(serializer.Serialize(RecordingSettings.Handle(root,null)).Contains("[\"76561198073049527\",\"76561197964020430\"]"),"SteamID64 list round-trip");
+            prefs["favoritePlayers"]=serializer.DeserializeObject("{\"76561198073049527\":{\"name\":\"常用队友\",\"uses\":3}}");
+            RecordingSettings.Handle(root,prefs);
+            Assert(serializer.Serialize(RecordingSettings.Handle(root,null)).Contains("\"uses\":3"),"favorite player nickname and use count round-trip");
             prefs["favoriteSteamIds"]=new []{"123"};
             Reject(()=>RecordingSettings.Handle(root,prefs),"invalid SteamID64");
             var updater = new HlaeUpdater(root, delegate {});

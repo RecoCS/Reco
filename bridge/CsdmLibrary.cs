@@ -1,6 +1,8 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Diagnostics;
+using System.Threading;
 using System.IO;
 using System.Linq;
 using System.Security;
@@ -13,6 +15,9 @@ using Row=System.Collections.Generic.Dictionary<string,object>;
 partial class Host {
     const string ManagerExe="cs-demo-manager.exe";
     static string FindManager(){
+        if(!Tools.UseCsdm)return null;
+        var portable=ToolFiles(ToolFolder("CSDM"),ManagerExe,3).FirstOrDefault();
+        if(portable!=null)return portable;
         var config=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"csdm.txt");
         if(File.Exists(config)){
             var explicitExe=File.ReadAllText(config).Trim();
@@ -76,10 +81,10 @@ partial class Host {
     static bool DemoPath(string path){
         return !String.IsNullOrEmpty(path)&&Path.IsPathRooted(path)&&path.EndsWith(".dem",StringComparison.OrdinalIgnoreCase);
     }
-    static string DemoModifiedTime(string path){
+    static FileInfo CsdmFileInfo(string path){
         try{
             var file=new FileInfo(path);
-            return file.Exists?file.LastWriteTimeUtc.ToString("o"):null;
+            return file.Exists?file:null;
         }catch(IOException){return null;}
          catch(UnauthorizedAccessException){return null;}
     }
@@ -167,12 +172,8 @@ partial class Host {
              catch(UnauthorizedAccessException){skipped.Add(root);}
         }
     }
-    static void ListCsdm(){
-        string manager=FindManager();
-        var settings=ReadCsdmSettings();
-        Send(new {state="csdmDetected",manager=manager,configured=settings!=null});
+    static HashSet<string> ScanCsdmFolders(Row settings,HashSet<string> skipped){
         var files=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var skipped=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var folders=new Dictionary<string,bool>(StringComparer.OrdinalIgnoreCase);
         var configured=Value(settings,"folders") as IEnumerable;
         if(configured!=null)
@@ -187,6 +188,14 @@ partial class Host {
             foreach(var folder in folders)
                 if(folder.Value==recursive)ScanDemos(folder.Key,recursive,files,visited,skipped);
         }
+        return files;
+    }
+    static void ListCsdm(){
+        string manager=FindManager();
+        var settings=ReadCsdmSettings();
+        Send(new {state="csdmDetected",manager=manager,configured=settings!=null});
+        var skipped=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var files=ScanCsdmFolders(settings,skipped);
         var indexed=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var headers=files.ToDictionary(file=>file,ReadCsdmDemoHeader,StringComparer.OrdinalIgnoreCase);
         var diskPaths=headers.Where(item=>item.Value!=null).ToLookup(item=>item.Value.checksum,item=>item.Key);
@@ -211,8 +220,11 @@ partial class Host {
                         }).Concat(diskPaths[checksum]).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
                         foreach(string path in available.DefaultIfEmpty(paths.FirstOrDefault())){
                             if(available.Length!=0)indexed.Add(path);
+                            var file=available.Length!=0?CsdmFileInfo(path):null;
                             add(new {name=match["name"],map=match["map"],date=match["date"],game=match["game"],
                                 checksum=checksum,analyzed=match["analyzed"],kills=match["kills"],
+                                duration=match["duration"],bytes=file==null?(long?)null:file.Length,
+                                modified=file==null?null:file.LastWriteTimeUtc.ToString("o"),
                                 path=path,available=available.Length!=0,stored=true});
                         }
                     }
@@ -221,14 +233,76 @@ partial class Host {
             }catch(IOException e){databaseMessage=e.Message;}
         }
         foreach(var item in headers)
-            if(!indexed.Contains(item.Key))
+            if(!indexed.Contains(item.Key)){
+                var file=CsdmFileInfo(item.Key);
                 add(new {name=Path.GetFileName(item.Key),path=item.Key,available=true,
-                    modified=DemoModifiedTime(item.Key),
+                    modified=file==null?null:file.LastWriteTimeUtc.ToString("o"),bytes=file==null?(long?)null:file.Length,
                     checksum=item.Value==null?null:item.Value.checksum,game=item.Value==null?null:item.Value.game,
                     map=item.Value==null?null:item.Value.map});
+            }
         if(batch.Count>0)Send(new {state="csdmEntries",entries=batch});
         Send(new {state="csdmDone",database=database,message=databaseMessage,skipped=skipped.Count});
     }
+    static void AnalyzeCsdm(){
+        if(!Tools.AutoAnalyze)throw new InvalidOperationException("已关闭启动时分析");
+        var manager=FindManager();
+        var settings=ReadCsdmSettings();
+        if(manager==null||settings==null)throw new IOException("请先安装并配置 CS:DM");
+        var folder=Path.GetDirectoryName(manager);
+        var archive=Path.Combine(folder,@"resources\app.asar");
+        if(!File.Exists(archive)||!File.Exists(Path.Combine(folder,"csdm.cmd")))
+            throw new IOException("此 CS:DM 安装缺少 Windows 命令行工具");
+        using(var gate=new Mutex(false,@"Local\RecoCsdmAnalysis")){
+            try{
+                if(!gate.WaitOne(0)){Send(new {state="csdmAnalysisBusy"});return;}
+            }catch(AbandonedMutexException){}
+            try{
+                var skipped=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var files=ScanCsdmFolders(settings,skipped)
+                    .Where(path=>Path.GetFileName(path).IndexOf("s2dvr-current",StringComparison.OrdinalIgnoreCase)<0).ToArray();
+                var prefix=DirectCapture.Arg(Path.Combine(archive,"cli.js"))+" analyze --quiet";
+                int processed=0,failedBatches=0;
+                for(int index=0;index<files.Length;){
+                    var args=new StringBuilder(prefix);
+                    int start=index;
+                    while(index<files.Length){
+                        var arg=DirectCapture.Arg(files[index]);
+                        if(index>start&&args.Length+arg.Length+1>24000)break;
+                        args.Append(' ').Append(arg);
+                        index++;
+                    }
+                    Send(new {state="csdmAnalysisProgress",processed=processed,total=files.Length});
+                    var launch=new ProcessStartInfo(manager,args.ToString()){
+                        WorkingDirectory=folder,UseShellExecute=false,CreateNoWindow=true,
+                        RedirectStandardOutput=true,RedirectStandardError=true
+                    };
+                    launch.EnvironmentVariables["ELECTRON_RUN_AS_NODE"]="1";
+                    using(var process=Process.Start(launch)){
+                        var output=process.StandardOutput.BaseStream.CopyToAsync(Stream.Null);
+                        var errors=process.StandardError.BaseStream.CopyToAsync(Stream.Null);
+                        process.WaitForExit();
+                        System.Threading.Tasks.Task.WaitAll(output,errors);
+                        if(process.ExitCode!=0)failedBatches++;
+                    }
+                    processed=index;
+                }
+                Send(new {state="csdmAnalysisDone",processed=processed,failedBatches=failedBatches,skipped=skipped.Count});
+            }finally{gate.ReleaseMutex();}
+        }
+    }
+
+    static void GetCsdmPlayerNames(Row request){
+        var supplied=Value(request,"ids") as IList;
+        if(supplied==null||supplied.Count==0||supplied.Count>128)
+            throw new InvalidDataException("每次可读取 1–128 位玩家的昵称");
+        var ids=supplied.Cast<object>().Select(id=>id as string).Distinct().ToArray();
+        if(ids.Any(id=>id==null||!Regex.IsMatch(id,@"\A[1-9][0-9]{16}\z")))
+            throw new InvalidDataException("SteamID64 无效");
+        using(var db=new CsdmDatabase(FindManager(),Value(ReadCsdmSettings(),"database") as Row))
+            db.SendPlayerNames(ids);
+        Send(new {state="csdmPlayerNamesDone"});
+    }
+
     static bool IsCsdmChecksum(string value){
         return value!=null&&Regex.IsMatch(value,@"\A[0-9a-f]{1,16}\z");
     }

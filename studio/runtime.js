@@ -1,4 +1,4 @@
-const gameButtons=["game-install","game-steam","game-folder","game-refresh","game-select","game-depot-help"]
+const gameButtons=["game-install","game-steam","game-refresh","game-select","game-depot-help"]
 const steamDepots={common:2347770,windows:2347771}
 function depotManifest(kind){
   const value=$("game-depot-"+kind).value.trim()
@@ -22,13 +22,21 @@ function resetDepotPanel(){
   $("game-depot-common").value=$("game-depot-windows").value=""
   $("game-depot-status").textContent=""
 }
+function resetProfile(){
+  $("version-tools").hidden=$("game-install").hidden=$("game-depot-help").hidden=
+    $("game-hlae-manual").hidden=$("game-steam").hidden=true
+  $("game-pair").textContent=""
+  resetDepotPanel()
+}
 function showProfile(p){
   $("runtime").dataset.alternative=String(p.alternative)
   $("runtime").dataset.ready=String(p.ready)
-  $("game-status").textContent=p.message
-  $("game-install").hidden=!p.canInstall
+  $("game-status").textContent=p.ready
+    ? (p.steam?"Steam 当前版 CS2 ":"离线 CS2 ")+p.game+(p.alternative&&!p.steam?" · 需试播":"")
+    : p.message
+  $("game-install").hidden=p.ready||p.canUseSteam||!p.canInstall
   $("game-install").textContent=(p.canDownloadDepots?"自动安装历史版 ":"下载离线版 ")+p.game
-  $("game-depot-help").hidden=!!(p.exe||p.canInstall&&!p.canDownloadDepots||p.canUseSteam||p.steam)
+  $("game-depot-help").hidden=!!(p.ready||p.exe||p.canInstall&&!p.canDownloadDepots||p.canUseSteam||p.steam)
   $("game-depot-help").textContent=p.canDownloadDepots?"手动下载 / 导入":"通过 Steam 下载历史版"
   if($("game-depot-help").hidden)hideDepotPanel()
   if($("game-depots").dataset.protocol!==String(p.gameProtocol)){
@@ -40,39 +48,26 @@ function showProfile(p){
   $("game-depot-version").textContent="目标版本 CS2 "+p.game
   $("game-depot-build").hidden=p.gameProtocol!==13992
   $("game-hlae-manual").hidden=!p.exe||!p.hlaeManualFolder
+  $("game-hlae-folder").hidden=$("game-hlae-manual").hidden
   if(p.hlaeManualFolder){
     $("game-hlae-manual").textContent="下载 HLAE "+p.hlae+" ↗"
     $("game-hlae-manual").href="https://github.com/advancedfx/advancedfx/releases/tag/v"+encodeURIComponent(p.hlae)
+    $("game-hlae-folder").textContent="解压到 "+p.hlaeManualFolder+" 后重新检测。"
   }
-  $("game-steam").hidden=!p.canUseSteam&&!p.steam
-  $("game-steam").textContent=p.steam?"切回离线匹配":"使用 Steam 版"
-  $("game-folder").textContent=p.downloadRoot?"更改下载目录":"选择下载目录"
-  $("game-folder").title=p.downloadRoot||""
-  $("game-pair").textContent="Demo "+p.demoGame+"　→　CS2 "+p.game+"　·　HLAE "+(p.hlae||"待检查")+(p.estimated?"（需试播）":"")+
-    "　·　CS:DM 插件 "+(p.plugin==="latest"?"最新版":p.plugin)
-  $("game-note").textContent=[
-    p.canDownloadDepots?"优先复用已完成的 Steam 下载。缺少文件时请用 Steam 手机应用扫码，助手将下载两个清单并校验版本和签名。":"",
-    p.alternative?"候选版本未验证实际播放兼容性，关闭自动匹配可限定同版。":"",
-    p.ready?(p.steam?"使用 Steam 库当前安装的正式版进行 Demo 回放。":"使用独立客户端。"):"",
-    p.installed?"本机发现 "+p.installed+"。":"",
-    p.downloadRoot&&!p.downloadRootAvailable?"已保存的下载目录当前不可用。":"",
-    p.exe&&p.hlaeManualFolder?"将 HLAE 便携 ZIP 解压到下方的 HLAE 安装目录，然后重新检测。":""
-  ].join(" ")
-  $("game-paths").replaceChildren()
-  if(p.exe)node($("game-paths"),"div",(p.steam?"Steam CS2　":"离线 CS2　")+p.exe)
-  if(p.downloadRoot)node($("game-paths"),"div","下载目录　"+p.downloadRoot)
-  if(p.downloadRoot&&!p.exe&&!p.steam&&p.canInstall)node($("game-paths"),"div","本次离线版目录　"+p.folder)
-  if(p.hlaeExe)node($("game-paths"),"div","HLAE　"+p.hlaeExe)
-  if(p.hlaeManualFolder)node($("game-paths"),"div","HLAE 安装目录　"+p.hlaeManualFolder)
+  $("version-tools").hidden=false
+  $("game-steam").hidden=p.steam?!p.canUseOffline:!p.canUseSteam
+  $("game-steam").textContent=p.steam?"切回离线匹配":"使用 Steam 当前版"
+  $("game-pair").textContent=p.ready
+    ? ["Demo "+p.demoGame,p.hlae?"HLAE "+p.hlae:""].filter(Boolean).join(" · ")
+    : ""
 }
-async function detectGame(action="resolveVersion",steam=demo?.profile?.steam===true,options={}){
+async function detectGame(action="resolveVersion",steam=demo?.steamPreference,options={}){
   const item=demo
   if(!item||item.checking||busy)return
   const beforePov=resolvePov(settings.povMode,item.profile)
   const wasReady=!!item.profile?.ready
   const protocol=Number(item.header.network_protocol)
   const autoVersion=settings.autoVersion
-  if(item.converted&&!autoVersion)steam=false
   item.checking=true
   control("autoVersion").disabled=true
   if(action!=="resolveVersion")recording(true)
@@ -80,14 +75,14 @@ async function detectGame(action="resolveVersion",steam=demo?.profile?.steam===t
   $("game-status").textContent="正在核对 CS2 和 HLAE…"
   $("runtime").dataset.ready="pending"
   $("runtime").dataset.alternative="false"
-  $("game-note").textContent=""
+  $("game-pair").textContent=""
   for(const id of gameButtons)$(id).disabled=true
   try{
     if(!globalThis.chrome?.runtime?.connectNative)throw Error("请在 Chrome 扩展中连接本机助手")
     const profile=await nativeTransfer({action,protocol,autoVersion,steam,
-      ...(item.converted?{convertedPath:item.path,preferCurrent:!item.profile}:{}),
+      ...(item.converted?{convertedPath:item.path}:{}),
       gameProtocol:item.profile?.gameProtocol,folder:item.profile?.folder,...options},msg=>{
-      if(msg.state==="progress")$("game-status").textContent=msg.message
+      if(msg.state==="progress"&&demo===item)$("game-status").textContent=msg.message
       if(msg.state==="busy")throw Error(msg.message)
       if(msg.state==="profile")return msg.profile
     })
@@ -100,9 +95,7 @@ async function detectGame(action="resolveVersion",steam=demo?.profile?.steam===t
     if(item.profile&&action!=="resolveVersion")showProfile(item.profile)
     else{
       item.profile=null
-      $("game-install").hidden=$("game-depot-help").hidden=$("game-hlae-manual").hidden=
-        $("game-steam").hidden=$("game-details").hidden=true
-      hideDepotPanel()
+      resetProfile()
       $("game-pair").textContent="可继续选人和导出镜头"
     }
     $("runtime").dataset.ready="false"
@@ -112,10 +105,11 @@ async function detectGame(action="resolveVersion",steam=demo?.profile?.steam===t
     if(demo===item){
       if(beforePov!==resolvePov(settings.povMode,item.profile)||wasReady!==!!item.profile?.ready){
         const status=$("status").textContent
+        const state=$("recording-card").dataset.state,label=$("recording-state").textContent
         recalculate()
         $("status").textContent=status
+        if(status)setWorkbenchRecording(state,label)
       }
-      $("game-details").hidden=!item.profile
       for(const id of gameButtons)$(id).disabled=false
       if(busy)recording(false)
       else updateTargets()
@@ -127,8 +121,11 @@ async function detectGame(action="resolveVersion",steam=demo?.profile?.steam===t
 }
 $("game-refresh").onclick=()=>detectGame()
 $("game-select").onclick=()=>detectGame("selectGame")
-$("game-folder").onclick=()=>detectGame("selectOfflineFolder")
-$("game-steam").onclick=()=>detectGame("resolveVersion",!demo?.profile?.steam)
+$("game-steam").onclick=()=>{
+  if(!demo||demo.checking||busy)return
+  demo.steamPreference=!demo.profile?.steam
+  return detectGame()
+}
 $("game-depot-help").onclick=()=>{
   const panel=$("game-depots")
   panel.hidden=!panel.hidden
@@ -153,10 +150,10 @@ $("game-depot-import").onclick=async ()=>{
   const item=demo
   let p=item?.profile
   const commonManifest=depotManifest("common"),windowsManifest=depotManifest("windows")
-  if(!p||p.exe||p.steam||item.checking||busy||!commonManifest||!windowsManifest)return
+  if(!p||p.exe||p.steam||p.canUseSteam||item.checking||busy||!commonManifest||!windowsManifest)return
   if(!p.downloadRootAvailable){
     const profile=await detectGame("selectOfflineFolder",false)
-    if(demo!==item||!profile?.downloadRootAvailable||profile.exe||profile.gameProtocol!==p.gameProtocol||busy)return
+    if(demo!==item||!profile?.downloadRootAvailable||profile.exe||profile.canUseSteam||profile.gameProtocol!==p.gameProtocol||busy)return
     p=profile
   }
   if(confirm("将 Steam 控制台下载的两个 Depot 导入 CS2 "+p.game+"？\n"+p.folder))
@@ -166,10 +163,10 @@ $("game-depot-import").onclick=async ()=>{
 $("game-install").onclick=async ()=>{
   const item=demo
   let p=item?.profile
-  if(!p?.canInstall||item.checking||busy)return
+  if(!p?.canInstall||p.canUseSteam||item.checking||busy)return
   if(!p.downloadRootAvailable){
     const selected=await detectGame("selectOfflineFolder",false)
-    if(demo!==item||!selected?.canInstall||!selected.downloadRootAvailable||selected.gameProtocol!==p.gameProtocol||busy)return
+    if(demo!==item||!selected?.canInstall||selected.canUseSteam||!selected.downloadRootAvailable||selected.gameProtocol!==p.gameProtocol||busy)return
     p=selected
   }
   const note=p.canDownloadDepots?"优先使用 Steam 已下载的文件，否则启动 DepotDownloader。请在新窗口扫码授权，预留 40 GB。":"请预留 90 GB。"

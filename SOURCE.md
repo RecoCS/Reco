@@ -1,6 +1,6 @@
 # 源码说明
 
-本项目由 Chrome Manifest V3 扩展和 Windows 本机助手组成。扩展是原生 HTML、CSS 和 JavaScript，可直接加载。助手用 C# 编写，编译为 Host.exe。使用方法见 [README](README.md)。
+本项目由 Chrome Manifest V3 扩展和 Windows 本机助手组成。扩展是原生 HTML、CSS 和 JavaScript，可直接加载。助手用 C# 编写，编译为 RecoCS.Host.exe。使用方法见 [README](README.md)。
 
 ## 从一个镜头理解数据流
 
@@ -42,13 +42,13 @@
 
 ## 进程和数据
 
-Chrome 通过 local.csdemo.studio 与 Host.exe 通信。消息是 UTF-8 JSON，前面带 4 字节长度。入口限制来源为注册的扩展 ID。切勿加载来源不明的修改版扩展。更新与录制共享互斥锁。
+Chrome 通过 local.recocs 与 RecoCS.Host.exe 通信。消息是 UTF-8 JSON，前面带 4 字节长度。入口限制来源为注册的扩展 ID。切勿加载来源不明的修改版扩展。更新与录制共享互斥锁。
 
 | 消息 | 目的 |
 | --- | --- |
 | pickDemo、importDemo、cacheDemo | 选择本机文件或分块缓存浏览器文件 |
 | listCsdm、openCsdmDemo、exportCsdm | 分批返回 CS:DM 录像库、打开本地录像、导出数据库中的比赛数据 |
-| getCsdmDetails | 按所选 Demo 校验值分批只读返回比赛、玩家、回合和击杀，工作台在当前选择中按校验值缓存详情 |
+| getCsdmDetails | 按 Demo 校验值分批只读返回比赛、玩家、回合和击杀 |
 | listCsdmTags、createCsdmTag、changeCsdmTag | 同步 CS:DM 标签、新建标签、按 Demo 校验值批量添加或移除指定标签 |
 | loadSettings、saveSettings | 读写录制参数与常用玩家 |
 | resolveVersion、selectGame、selectOfflineFolder、installOffline | 匹配独立客户端或请求使用同版 Steam 正式版，选择已有客户端，保存下载目录并在确认后下载 |
@@ -56,7 +56,7 @@ Chrome 通过 local.csdemo.studio 与 Host.exe 通信。消息是 UTF-8 JSON，�
 | recordBatch | 传入目标协议及分玩家的 jobs，接收进度和结果 |
 
 - 扩展的 manifest.key 为固定公钥，保证解压加载时 ID 稳定。修改公钥后需同步调整 bridge/Host.cs、bridge/install.ps1 和 test-extension.cjs 中的扩展 ID 并重新编译、注册。
-- bridge/host.json 和 bridge/csdm.txt 由本机安装脚本生成。%LOCALAPPDATA%\CS Demo Studio 存放设置、缓存、版本登记和 SteamCMD。%USERPROFILE%\.csdm 存放 CS Demo Manager 配置和 HLAE 等依赖。
+- bridge/recocs-host.json 和 bridge/csdm.txt 由本机安装脚本生成。新安装使用 %LOCALAPPDATA%\RecoCS 存放设置、缓存、版本登记和 SteamCMD。升级安装继续读取已有的旧数据目录。%USERPROFILE%\.csdm 存放 CS Demo Manager 配置和 HLAE 等依赖。
 - 助手会联网查询 HLAE 发布以及在确认下载后获取离线客户端。Demo 在本机解析。计划、导出配置和日志可能含玩家标识、昵称、文件路径与比赛信息，分享问题前请脱敏。
 - 录制前验证离线客户端版本和签名。工作台只临时修改 CS:DM 播放设置，结束时恢复。不会调用 Steam 主客户端的分支切换接口。
 
@@ -85,5 +85,5 @@ node test-extension.cjs "D:\chrome-win64\chrome.exe" "D:\replays\match730_exampl
 
 - 可直接把解压后的项目文件放入新仓库。只提交源文件、文档、测试、资源和随附的 WASM。不要提交签名私钥、真实 Demo、本机生成配置、可执行程序、录制文件或外部项目的工作目录。
 - pack-studio.ps1 为维护者的可选 CRX 打包脚本，需要本机 Chrome、Node.js 和匹配的私钥。分享包不含私钥，阅读源码、编译助手和加载解压扩展均不依赖它。
-- 更新版本时同步修改 manifest.json、index.html 页脚和 README。调整录制参数还要同步检查 plan.js 的默认值、settings.js 和 RecordingSettings.cs 中的校验与迁移。
+- 更新版本时同步修改 studio/manifest.json、bridge/Host.cs 的程序集版本、README 和 CHANGELOG。调整录制参数还要同步检查 plan.js 的默认值、settings.js 和 RecordingSettings.cs 中的校验与迁移。
 - 兼容映射需要真实回放验证。建议先试录一个短片段，检查视角、声音与画面，再验证同回合跳选、变速和 CS:DM 设置恢复。自动化测试不证明某个历史版本能够实际回放。

@@ -93,7 +93,7 @@ sealed class HlaeRelease {
                 (binary && uri.Host == "release-assets.githubusercontent.com")))
                 throw new InvalidDataException("更新链接不属于 GitHub 官方发布源");
             var req = (HttpWebRequest)WebRequest.Create(uri);
-            req.UserAgent = "CS-Demo-Studio-HLAE/0.2";
+            req.UserAgent = "RecoCS-HLAE/0.2";
             req.AllowAutoRedirect = false;
             req.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate;
             req.Timeout = binary ? 30000 : 12000;

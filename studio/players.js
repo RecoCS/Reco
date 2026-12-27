@@ -1,24 +1,20 @@
-let chosenIds=new Set(),favorites=[]
+let chosenIds=new Set(),favorites=[],favoritePlayers=new Map()
 function recordTargets(){
   const counts=new Map()
   for(const c of selected)counts.set(c.id,(counts.get(c.id)||0)+1)
   return (demo?.players||[]).filter(p=>counts.has(p.id)).map(p=>({...p,count:counts.get(p.id)}))
 }
-function previewPlayer(targets=recordTargets()){
-  const player=targets[0]
-  $("badge-label").textContent=player?playerLabel(player,settings.showPlayerSteamId):
-    (settings.showPlayerSteamId?"玩家昵称　·　SteamID64":"玩家昵称")
-  $("badge-note").textContent=targets.length>1?"预览首位已选玩家。每份成片显示各自的玩家信息。":
-    player?"玩家信息会直接显示在录制视频中。":"选择录制玩家后可预览实际昵称。"
-}
-function pendingIds(){
-  return $("id-input").value.trim()!==favorites.join(", ")
-}
 function updateTargets(){
+  if(typeof renderLibraryBatch==="function")renderLibraryBatch()
   const targets=recordTargets()
-  previewPlayer(targets)
-  if(!demo)return
-  const ready=targets.length>0 && !busy && !pendingIds()
+  renderRecordEstimates()
+  $("record-details").hidden=!demo
+  if(!demo){
+    $("targets").textContent="导入 Demo 后选择玩家和镜头。"
+    setWorkbenchRecording("idle","待导入 Demo")
+    return
+  }
+  const ready=targets.length>0 && !busy
   $("export").disabled=$("save").disabled=!ready
   const missingOutput=settings.roundKillFeed&&!settings.feedComposite&&!settings.feedKeepAlpha
   const missingCfg=settings.crosshairMode==="cfg"&&!settings.crosshairCfg
@@ -27,10 +23,12 @@ function updateTargets(){
   $("record").disabled=$("record-preview").disabled||missingOutput
   $("remember").disabled=$("none").disabled=!chosenIds.size
   $("player-summary").textContent="已选 "+chosenIds.size+" / "+demo.players.length+" 人 · "+selected.length+" 个镜头"
-  $("targets").textContent=pendingIds()?"请先保存并匹配刚刚输入的 ID。":targets.length?
+  $("targets").textContent=targets.length?
     "录制视角 · "+targets.map(p=>p.name+" ("+p.id+") · "+p.count+" 镜").join("、"):chosenIds.size?"请在镜头列表中勾选片段。":"尚未选择录制玩家。"
   const recordingBlocker=!chosenIds.size?"请先选择玩家":!targets.length?"请先勾选镜头":
     missingCfg?"请导入准星 CFG":demo.checking?"正在匹配版本":!demo.profile?.ready?"请先匹配版本":missingPov?"请更改录制视角":""
+  if(!busy&&(!$("status").textContent||$("recording-card").dataset.state==="idle"))
+    setWorkbenchRecording("idle",recordingBlocker||"可以录制")
   $("record-preview").title=recordingBlocker
   $("record").title=recordingBlocker||(missingOutput?"请选择击杀画面输出":"")
   $("export").textContent=targets.length>1?"导出分玩家配置 ZIP":"导出 CS:DM 配置"
@@ -73,48 +71,135 @@ function renderPlayers(){
 function matchFavorites(){
   if(!demo)return
   chosenIds=matchPlayers(favorites,demo.players)
-  const absent=favorites.filter(id=>!demo.players.some(p=>p.id===id))
-  const empty=demo.players.filter(p=>favorites.includes(p.id)&&!p.clips)
-  const notes=[]
-  if(absent.length)notes.push("本场未找到 "+absent.join("、"))
-  if(empty.length)notes.push("无可录击杀 "+empty.map(p=>p.name).join("、"))
-  $("player-note").textContent=notes.join(" · ")||"点击玩家可多选，按 SteamID64 单独录制。"
-  $("player-note").classList.toggle("warn",!!notes.length)
   $("search").value=""
   renderPlayers()
   show()
 }
-function loadFavorites(ids){
-  favorites=Array.isArray(ids)?[...new Set(ids.filter(isPlayerId))]:[]
-  $("id-input").value=favorites.join(", ")
-  $("forget").hidden=!favorites.length
-  $("id-message").textContent=favorites.length?"已设 "+favorites.length+" 个常用 ID，导入 Demo 自动匹配。":"可留空，导入后直接勾选玩家。"
-  $("id-message").classList.remove("warn")
-  $("id-editor").disabled=false
-  matchFavorites()
+const observedNames=new Map()
+let csdmPlayerNames=new Map(),namesRequest=0
+function favoriteNames(id){
+  return [...new Set([...(csdmPlayerNames.get(id)||[]),...(observedNames.get(id)||[])])]
 }
-function saveFavorites(ids){
+function favoriteName(id){
+  return favoriteNames(id)[0]||id
+}
+async function refreshFavoriteNames(){
+  const request=++namesRequest
+  const status=$("favorite-name-status")
+  status.hidden=true
+  if(!favorites.length||$("nav-csdm").hidden||!globalThis.chrome?.runtime?.connectNative)return
+  const names=new Map()
+  try{
+    await nativeTransfer({action:"getCsdmPlayerNames",ids:[...favorites]},message=>{
+      if(message.state==="csdmPlayerNames")
+        for(const {id,name} of message.rows){
+          if(!names.has(id))names.set(id,[])
+          names.get(id).push(name)
+        }
+      if(message.state==="csdmPlayerNamesDone")return true
+    })
+    if(request!==namesRequest)return
+    csdmPlayerNames=names
+    renderFavorites()
+    renderLibraryBatch()
+  }catch(error){
+    if(request!==namesRequest)return
+    status.textContent="暂时无法读取 CS:DM 的历史昵称 · "+error.message
+    status.hidden=false
+  }
+}
+function rankedFavorites(){
+  return [...favorites].sort((a,b)=>(favoritePlayers.get(b)?.uses||0)-(favoritePlayers.get(a)?.uses||0))
+}
+function favoriteDetails(){
+  return Object.fromEntries(favorites.map(id=>[id,favoritePlayers.get(id)]))
+}
+function renderFavorites(){
+  const cards=$("favorite-cards")
+  cards.replaceChildren()
+  for(const id of rankedFavorites()){
+    const profile=favoritePlayers.get(id)
+    const card=node(cards,"li","")
+    const [name,...aliases]=favoriteNames(id)
+    node(card,"strong",name||"待识别昵称")
+    if(aliases.length){
+      const history=node(card,"p",aliases.slice(0,4).join(" · ")+(aliases.length>4?" …":""))
+      history.className="favorite-history"
+      history.title=aliases.join(" · ")
+      history.setAttribute("aria-label","历史昵称："+history.title)
+    }
+    node(card,"code",id)
+    node(card,"p","录制 "+profile.uses+" 次").className="favorite-uses"
+    const actions=node(card,"div","")
+    const remove=node(actions,"button","移除")
+    remove.type="button"
+    remove.className="plain"
+    remove.setAttribute("aria-label","移除 "+favoriteName(id))
+    remove.onclick=()=>saveFavorites(favorites.filter(value=>value!==id))
+    remove.disabled=busy
+  }
+}
+function learnFavoriteNames(players){
+  for(const {id,name} of players){
+    if(!name||name===id)continue
+    if(!observedNames.has(id))observedNames.set(id,new Set())
+    observedNames.get(id).add(name)
+  }
+  renderFavorites()
+  if(typeof renderLibraryBatch==="function")renderLibraryBatch()
+}
+function loadFavorites(ids,details){
+  favorites=Array.isArray(ids)?[...new Set(ids.filter(isPlayerId))].slice(0,128):[]
+  favoritePlayers=new Map(favorites.map(id=>{
+    const profile=details?.[id]
+    return [id,{name:"",
+      uses:Number.isInteger(profile?.uses)?Math.max(0,Math.min(2147483647,profile.uses)):0}]
+  }))
+  $("id-editor").disabled=busy
+  $("id-message").textContent=favorites.length?"按完成录制的次数排序。":"添加后，导入 Demo 时会按 ID 匹配玩家。"
+  $("id-message").classList.remove("warn")
+  learnFavoriteNames(demo?.players||[])
+  refreshFavoriteNames()
+  matchFavorites()
+  if(typeof renderLibraryBatch==="function")renderLibraryBatch()
+}
+function saveFavorites(ids,details=favoriteDetails()){
   if(busy)return
-  loadFavorites(ids)
+  if(ids.length>128){
+    $("player-note").textContent="最多保存 128 个常用玩家。"
+    $("player-note").classList.add("warn")
+    return
+  }
+  loadFavorites(ids,details)
   persist(settings)
 }
-$("id-input").oninput=()=>{
-  $("id-message").textContent=pendingIds()?"点击“保存并匹配”后生效。":"导入 Demo 时按完整 ID 匹配。"
-  $("id-message").classList.remove("warn")
-  updateTargets()
+function countFavoriteRecordings(players){
+  let changed=false
+  for(const {id} of players){
+    const profile=favoritePlayers.get(id)
+    if(!profile)continue
+    profile.uses=Math.min(2147483647,profile.uses+1)
+    changed=true
+  }
+  if(changed){
+    renderFavorites()
+    persist(settings)
+  }
 }
 $("id-form").onsubmit=e=>{
   e.preventDefault()
+  if(busy)return
   const ids=[...new Set($("id-input").value.split(/[,，;；\s]+/).filter(Boolean))]
-  if(!ids.length || ids.length>128 || !ids.every(isPlayerId)){
-    $("id-message").textContent="请填写 17 位 SteamID64，最多 128 个。"
+  const next=[...new Set([...favorites,...ids])]
+  if(!ids.length||next.length>128||!ids.every(isPlayerId)){
+    $("id-message").textContent="请输入 17 位 SteamID64，最多保存 128 个。"
     $("id-message").classList.add("warn")
     return
   }
-  saveFavorites(ids)
+  saveFavorites(next)
+  $("id-form").reset()
 }
-$("forget").onclick=()=>saveFavorites([])
-$("remember").onclick=()=>saveFavorites([...chosenIds])
+$("remember").onclick=()=>saveFavorites([...new Set([...favorites,...chosenIds])])
 $("search").oninput=renderPlayers
 $("none").onclick=()=>{chosenIds.clear();show()}
 

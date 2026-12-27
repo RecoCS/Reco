@@ -66,6 +66,22 @@ global.postMessage=data=>{
   assert(job.cfg.sequences.every(s=>s.deathNoticesDuration>1200/64&&s.cfg.includes("mirv_deathmsg clear")&&!/[";\n]/.test(s.playersOptions[0].playerName)))
   assert.deepEqual([job.cfg.width,job.cfg.height,job.cfg.framerate],[3840,2160,300])
   assert.equal(playerJobs("D:\\test.dem",planned,new Set([id]),{...DEFAULTS,roundKillFeed:false})[0].cfg.sequences.length,2)
+  const first=events2[0]
+  first.assister_name="队友"
+  const withAssists=feedEvents(planned[0],events2,DEFAULTS)
+  const withoutAssists=feedEvents(planned[0],events2,{...DEFAULTS,showAssists:false})
+  assert.equal(withAssists[0].assister,"队友")
+  assert.equal(withoutAssists[0].assister,"")
+  Object.assign(first,{attacker_name:" 5E-Player 寒王",user_name:"[B5-Player] 载物",assister_name:"B5player: 妮蔻"})
+  const overlayNames=settings=>{
+    const [job]=playerJobs("test.dem",planned,new Set([id]),settings,null,64,planned,events2)
+    const {attacker,victim,assister}=job.feed.clips[0][0]
+    return [attacker,victim,assister]
+  }
+  assert.deepEqual(overlayNames({...DEFAULTS,feedComposite:false,feedKeepAlpha:true}),["寒王","载物","妮蔻"])
+  assert.deepEqual(overlayNames({...DEFAULTS,stripPlatformTags:false}),[first.attacker_name,first.user_name,first.assister_name])
+  assert.equal(feedPlayerName("5E_Player : 寒王",true),"寒王")
+  assert.equal(feedPlayerName("B5 冠军 5E-Player",true),"B5 冠军 5E-Player")
 }
 const demoFile=process.argv[2]||"demoparser/src/parser/test_demo.dem"
 if(process.argv[2]||fs.existsSync(demoFile))onmessage({data:new Blob([fs.readFileSync(demoFile)])})

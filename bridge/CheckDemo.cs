@@ -154,6 +154,12 @@ class CheckDemo {
             script.Contains("\"tick\":400,\"cmd\":\"mirv_streams record end\"")&&
             script.Contains("\"tick\":432,\"cmd\":\"quit\""),"direct HLAE playback schedule");
         cfg["width"]=1280;cfg["height"]=720;
+        var startup=new Host.CaptureStartup("-console -fullscreen -w 1920 +exec \"my setup.cfg\"",
+            "+worldwide +playdemo other.dem",RecordingSettings.DecodeLaunchCfg("dGVzdA=="));
+        var custom=new Host.DirectCapture(cfg,new Host.Profile(),"ffmpeg.exe",@"D:\Test",demo,"windowed",startup:startup);
+        Require(custom.GameArguments("capture.dem")=="-insecure -novid -width 1280 -height 720 -sw "+
+            "-console +exec \"my setup.cfg\" +worldwide +exec "+startup.CfgFile+" +playdemo \"capture.dem\""&&
+            System.Text.Encoding.UTF8.GetString(startup.Cfg)=="test","capture launch parameters and CFG");
         cfg["studioPov"]="native";
         cfg["studioNativeInfo"]=true;
         var native=new Host.DirectCapture(cfg,new Host.Profile(),"ffmpeg.exe",@"D:\Test",demo,"windowed");
@@ -179,12 +185,17 @@ class CheckDemo {
         Require(script.Contains("\"tick\":200,\"cmd\":\"cl_draw_only_deathnotices 1\""),"clean POV");
         cfg["studioPovHud"]="full";
         cfg["studioPov"]="mod";
+        var sequence=(Row)((IList)cfg["sequences"])[0];
+        sequence["showXRay"]=true;
+        sequence["showAssists"]=true;
         var enhanced=new Host.DirectCapture(cfg,supported,"ffmpeg.exe",@"D:\Test",demo,"windowed");
         script=parser.Serialize(enhanced.Schedule());
         Require(!script.Contains("mirv_panorama")&&enhanced.GameArguments("capture.dem").Contains("+mirv_pov -1 +playdemo")&&
             script.Contains("\"tick\":184,\"cmd\":\"spec_player 5\"")&&
             script.Contains("\"tick\":192,\"cmd\":\"mirv_pov_mod 1\"")&&
             script.Contains("mirv_pov_mod_chat 0")&&script.Contains("mirv_pov_mod_voice off")&&
+            script.Contains("\"tick\":200,\"cmd\":\"spec_show_xray 1\"")&&
+            script.Contains("\"tick\":200,\"cmd\":\"mp_display_kill_assists 1\"")&&
             script.Contains("\"tick\":400,\"cmd\":\"mirv_pov_mod 0\""),"enhanced POV target and teardown");
         try{
             new Host.DirectCapture(cfg,new Host.Profile(),"ffmpeg.exe",@"D:\Test",demo,"windowed");
@@ -363,6 +374,18 @@ class CheckDemo {
         Require(Host.ChooseGame(14160,true,p=>p==14167?"candidate":null,out found)==14167&&found=="candidate","Offline candidate");
         Require(Host.ChooseGame(14160,false,p=>p==14167?"candidate":null,out found)==14160&&found==null,"strict matching");
         Require(Host.ChooseGame(14160,true,p=>"exact",out found)==14160&&found=="exact","prefer installed match");
+        var offline=new Host.Profile{canInstall=true};
+        var live=new Host.Profile{ready=true,steam=true,exe="steam"};
+        Require(Host.PreferredImportClient(offline,live,null)==live&&!live.canUseOffline,"auto select playable Steam");
+        offline.ready=true;
+        Require(Host.PreferredImportClient(offline,live,null)==offline&&offline.canUseSteam,"prefer playable offline");
+        Require(Host.PreferredImportClient(offline,live,true)==live&&live.canUseOffline,"manual Steam selection");
+        live.ready=false;
+        Require(Host.PreferredImportClient(offline,live,true)==offline,"recover to playable offline");
+        offline.ready=false;
+        Require(Host.PreferredImportClient(offline,live,null)==live,"surface missing tools for an installed Steam client");
+        live.exe=null;
+        Require(Host.PreferredImportClient(offline,live,null)==offline&&offline.canInstall,"offer download when no client is installed");
         Require(Host.ChooseGame(14168,true,p=>null,out found)==14168,"no cross-generation fallback");
         Require(Host.ChooseGame(13992,true,p=>p==14030?"pre-armory":null,out found)==14030&&found=="pre-armory",
             "reuse pre-Armory candidate");
@@ -371,8 +394,8 @@ class CheckDemo {
             "use the plugin for the chosen client across plugin snapshot boundaries");
         Require(Host.Candidate(14030)==14030&&Host.Candidate(14031)==14088&&Host.Candidate(13947)==13947,
             "respect pre-Armory and Limited Test boundaries");
-        Require(!Host.AutoUpgrade(13947)&&Host.AutoUpgrade(13948)&&Host.AutoUpgrade(13999)&&
-            !Host.AutoUpgrade(14000)&&!Host.AutoUpgrade(14155),"S2DVR import boundaries");
+        Require(!Host.AutoUpgrade(13947)&&Host.AutoUpgrade(13948)&&Host.AutoUpgrade(14074)&&
+            Host.AutoUpgrade(14141)&&!Host.AutoUpgrade(14142)&&!Host.AutoUpgrade(14155),"S2DVR import boundaries");
         Require(Host.CopyName("比赛 1.dem")=="比赛 1"&&Host.CopyName(@"..\bad.dem")=="match"&&
             Host.CopyName("CON.dem")=="match","safe conversion names");
         string asset="<li><a href=\"/jhohen217/S2DVR-DemoTools/releases/download/v1.12.0/S2DVR-DemoTools-windows-x64.zip\">Windows</a>";
@@ -398,7 +421,7 @@ class CheckDemo {
                     bool converted=true.Equals(row["converted"]);
                     Require(converted==Host.AutoUpgrade(protocol),"unexpected automatic conversion: "+row["conversion"]);
                     Require(playback==(converted?14155:protocol),"header mismatch");
-                    var profile=Host.ResolveImport(playback,true,false,converted?(string)row["path"]:null,true);
+                    var profile=Host.ResolveImport(playback,true,null,converted?(string)row["path"]:null);
                     if(profile.ready)Host.CheckValve(profile.exe);
                     Require(((ICollection)row["roster"]).Count>0&&count>0,"no players or kills");
                     Console.WriteLine("{0} {1} {2} players, {3} kills, plugin {4}, HLAE {5}, ready {6}",

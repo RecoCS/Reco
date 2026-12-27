@@ -2,12 +2,12 @@ chrome.action.onClicked.addListener(()=>chrome.tabs.create({url:chrome.runtime.g
 
 // Keep the native recording session alive if the dashboard tab closes.
 chrome.runtime.onConnect.addListener(page=>{
-  if(page.name!=="studio-recording"||page.sender?.id!==chrome.runtime.id)return
+  if(page.name!=="recocs-recording"||page.sender?.id!==chrome.runtime.id)return
   let active=null,closed=false
   page.onDisconnect.addListener(()=>{closed=true})
   page.onMessage.addListener(request=>{
     if(request.action!=="recordBatch"||active)return
-    active=chrome.runtime.connectNative("local.csdemo.studio")
+    active=chrome.runtime.connectNative("local.recocs")
     let done=false
     active.onMessage.addListener(result=>{
       if(["busy","error","done"].includes(result.state))done=true
@@ -38,7 +38,7 @@ function checkHlae() {
   if (host) return
   publish({state:"checking", message:"正在连接本机助手…"})
   try {
-    const connection = chrome.runtime.connectNative("local.csdemo.studio")
+    const connection = chrome.runtime.connectNative("local.recocs")
     host = connection
     connection.onMessage.addListener(result => {
       if (connection !== host) return
@@ -72,7 +72,7 @@ function checkHlae() {
 }
 function checkAtStartup(){
   checkHlae()
-  chrome.runtime.sendNativeMessage("local.csdemo.studio",{action:"checkDemoTools"}).catch(()=>{})
+  chrome.runtime.sendNativeMessage("local.recocs",{action:"checkDemoTools"}).catch(()=>{})
 }
 chrome.runtime.onStartup.addListener(checkAtStartup)
 chrome.runtime.onInstalled.addListener(checkAtStartup)
@@ -93,7 +93,7 @@ chrome.runtime.onMessage.addListener((request, sender, reply) => {
   if (sender.id !== chrome.runtime.id || request?.type !== "recording-settings") return
   const action = request.settings ? "saveSettings" : "loadSettings"
   const run = settingsQueue.then(() => chrome.runtime.sendNativeMessage(
-    "local.csdemo.studio", {action,settings:request.settings}
+    "local.recocs", {action,settings:request.settings}
   ))
   settingsQueue = run.catch(() => {})
   run.then(reply, error => reply({state:"error", message:error.message}))

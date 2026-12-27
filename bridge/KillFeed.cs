@@ -20,6 +20,8 @@ partial class Host {
             internal Notice(Row data) {
                 Tick=Convert.ToInt32(data["tick"]);
                 Attacker=Name(data["attacker"],"?");
+                var assister=Name(Value(data,"assister"),"");
+                if(assister.Length>0)Attacker=Name(Attacker+" + "+assister,"?");
                 Victim=Name(data["victim"],"?");
                 Weapon=Name(data["weapon"],"?");
                 Weapon=Regex.Replace(Weapon,@"_(?:txz\d+|vip)$","",RegexOptions.IgnoreCase);
