@@ -23,6 +23,7 @@ chrome.runtime.onConnect.addListener(page=>{
     })
     active.postMessage(request)
   })
+  page.postMessage({state:"recordingRelayReady"})
 })
 
 // One native connection per check, shared across simultaneously opened tabs.

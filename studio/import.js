@@ -3,27 +3,55 @@ const nativeName="local.recocs"
 
 function nativeTransfer(command,receive){
   return new Promise((resolve,reject)=>{
-    const port=command.action==="recordBatch"?chrome.runtime.connect({name:"recocs-recording"}):chrome.runtime.connectNative(nativeName)
-    let finished=false
+    let finished=false,port,relayTimer
     function end(ok,value){
       if(finished)return
       finished=true
-      port.disconnect()
+      clearTimeout(relayTimer)
+      port?.disconnect()
       if(ok)resolve(value)
       else reject(value)
     }
-    port.onDisconnect.addListener(()=>{
-      const detail=chrome.runtime.lastError?.message
-      if(!finished)end(false,Error(detail||"本机助手已断开"))
-    })
-    port.onMessage.addListener(async value=>{
+    function connect(relay){
       try{
-        if(value.state==="error")throw Error(value.message)
-        const result=await receive(value,port)
-        if(result!==undefined)end(true,result)
+        const connection=relay?chrome.runtime.connect({name:"recocs-recording"}):chrome.runtime.connectNative(nativeName)
+        port=connection
+        let submitted=false
+        function useNative(){
+          if(finished||port!==connection||submitted)return
+          clearTimeout(relayTimer)
+          port=undefined
+          connection.disconnect()
+          connect(false)
+        }
+        function submit(){
+          submitted=true
+          clearTimeout(relayTimer)
+          connection.postMessage(command)
+        }
+        connection.onDisconnect.addListener(()=>{
+          const detail=chrome.runtime.lastError?.message
+          if(finished||port!==connection)return
+          if(relay&&!submitted)useNative()
+          else end(false,Error(detail||(relay?"录制后台连接中断，请检查录制日志":"本机助手已断开")))
+        })
+        connection.onMessage.addListener(async value=>{
+          if(finished||port!==connection)return
+          try{
+            if(!submitted){
+              if(value.state==="recordingRelayReady")submit()
+              return
+            }
+            if(value.state==="error")throw Error(value.message)
+            const result=await receive(value,connection)
+            if(result!==undefined)end(true,result)
+          }catch(e){end(false,e)}
+        })
+        if(relay)relayTimer=setTimeout(useNative,5000)
+        else submit()
       }catch(e){end(false,e)}
-    })
-    port.postMessage(command)
+    }
+    connect(command.action==="recordBatch")
   })
 }
 
