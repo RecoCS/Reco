@@ -516,8 +516,10 @@ const server=http.createServer((req,res)=>{
      nativeTransfer=async(command,receive)=>{
        flights.push(command)
        receive({state:"progress",message:"test"})
-       return receive({state:"done",file:"complete.mp4",flight:"flight.mp4"})
+       return receive({state:"done",file:"mix_R7_A_R12_B_demoA_demoB.mp4",flight:"mix_flight_R7_A_R12_B_demoA_demoB.mp4"})
      }
+     const priorSettings=settings
+     settings={...settings,previewFolder:"E:/Preview Export",recordingFolder:"D:/Formal Export"}
      await $("tp-test").onclick()
      $("tp-entry").value="direct"
      $("tp-entry").onchange()
@@ -527,7 +529,6 @@ const server=http.createServer((req,res)=>{
         !$("tp-preset").hidden||flights[0].sky||flights[0].allowUnchecked||
         !$("tp-handles").hidden||flights[0].plan.editHandles.tailSeconds!==.5||
         flights[0].plan.editHandles.headSeconds!==1.2)return fail("transition-handles")
-     const priorSettings=settings
      settings={...settings,musicVolumes:{snd_musicvolume:.25},grenadeTrail:1.5,showXRay:false,framerate:240,resolution:"1440x1080",encodingPreset:"p1s",crosshairMode:"hidden",
        povMode:"spectator",gameDisplay:"borderless",speed:"0.5",recordAudio:false,playerVoicesEnabled:true,
        feedDuration:22,roundKillFeed:true,feedRedBorder:false}
@@ -545,10 +546,12 @@ const server=http.createServer((req,res)=>{
         rec.feedDuration!==22||rec.feedRedBorder||flights[1].plan.recording||flights[1].plan.studioStartup)
        return fail("transition-capture-settings")
      if(flights.length!==2||flights[0].action!=="recordTransition"||!flights[0].preview||
+        flights[0].outputFolder!=="E:/Preview Export"||flights[0].previewSubfolder||
+        flights[1].outputFolder!=="D:/Formal Export"||flights[1].previewSubfolder||
         flights[0].plan.entryMode!=="soul"||flights[1].plan.entryMode!=="direct"||
         flights[1].preview||!flights[1].sky||flights[1].plan.route!=="sky"||flights[1].plan.routePreset||
         flights[1].plan.editHandles||flights[1].plan.B.handoffTick!==678||
-        flights[1].plan.A.demo.path!=="converted.dem"||!$("tp-progress").textContent.includes("flight.mp4"))
+        flights[1].plan.A.demo.path!=="converted.dem"||!$("tp-progress").textContent.includes("mix_flight_R7_A_R12_B_demoA_demoB.mp4"))
        return fail("transition-capture-request")
      $("tp-reference").value="kill"
      $("tp-reference").onchange()
@@ -1005,9 +1008,12 @@ const server=http.createServer((req,res)=>{
    chrome.runtime.connectNative=()=>{}
    nativeTransfer=async(q,receive)=>{
      calls.push(q)
-     if(q.action==="recordingHistory")for(const kind of ["clip","flight"]){
+     if(q.action==="recordingHistory")for(const [kind,name] of [
+       ["clip","clip.mp4"],["flight","mix_flight_R2_A_R3_B_demoA_demoB.mp4"],
+       ["review","mix_R2_A_R3_B_demoA_demoB.mp4"],["transition","preview.mp4"]
+     ]){
        const source={key:"abc",steamId:activePlayer,player:"A",name:"demo-a",rounds:[2,3]}
-       receive({state:"recordingItem",id:kind,kind,created:"2026-12-31T00:00:00Z",name:kind+".mp4",linked:true,
+       receive({state:"recordingItem",id:kind,kind,created:"2026-12-31T00:00:00Z",name,linked:true,
          preview:kind==="clip",sources:kind==="clip"?[source]:[source,{...source,key:"def",name:"demo-b"}]})
      }
      return receive({state:"historyDone"})
@@ -1015,6 +1021,9 @@ const server=http.createServer((req,res)=>{
    recordingHistory.load(historyFixture)
    await recordingHistory.refresh(true)
    const rail=$("history-track")
+   const reviews=Array.from($("history-files").querySelectorAll(".history-entry strong"))
+     .filter(title=>title.textContent.includes("转场参考片"))
+   if(reviews.length!==2)return fail("history-transition-review-names")
    if(rail.querySelectorAll('[data-lane="预览"]').length!==2||rail.querySelectorAll('[data-lane="转场"]').length!==2||
       !$("history-files").textContent.includes("～")||!$("history-files").textContent.includes("demo-b"))return fail("history-lanes")
    $("players").children[1].click()

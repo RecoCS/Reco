@@ -242,7 +242,7 @@ async function runJobs(record,preview=false){
   const pov=resolvePov(options.povMode,demo.profile)
   if(record&&!pov){$("status").textContent="此版本不支持所选 POV，已取消录制。";return}
   if(record&&(demo.checking||!demo.profile?.ready||(options.crosshairMode==="cfg"&&!options.crosshairCfg)))return
-  const outputFolder=(preview&&settings.previewFolder)||settings.recordingFolder
+  const {outputFolder,previewSubfolder}=recordingDestination(settings,preview)
   const list=recordTargets().map(p=>p.name+" ("+p.id+") · "+p.count+" 个镜头").join("\n")
   const captureInfo="\n"+(options.concatenateSequences?"合并为一段视频。":"每回合单独输出。")+
     (!options.hudFeed?"隐藏击杀条。":options.roundKillFeed?"原生击杀条仅显示本人击杀，"+options.feedDuration+" 秒，"+
@@ -254,7 +254,6 @@ async function runJobs(record,preview=false){
       (p.steam?"本次使用 Steam 库中的 CS2。\n":"")
     if(Number(options.speed)>options.framerate){$("status").textContent="请提高帧率，采集每秒至少需要一帧。";return}
     const destination=outputFolder||demo.output||"系统视频目录"
-    const previewSubfolder=preview&&!settings.previewFolder
     if(!confirm(note+(preview?"录制 1080p 预览":"正式录制")+"？请保持本页打开。\nDemo "+p.demoGame+
       " → CS2 "+p.game+" · HLAE "+p.hlae+" · 插件 "+p.plugin+"\n视角 "+povNames[pov]+"\n"+options.resolution+" · "+options.framerate+
       " FPS"+(options.audioSampleRate&&options.recordAudio?" · "+options.audioSampleRate/1000+" kHz":"")+
@@ -279,7 +278,7 @@ async function runJobs(record,preview=false){
     }
     $("status").textContent="正在准备录制…"
     await nativeTransfer(recordDemoCommand({...demo,name:demo.name||filename},demo.profile,jobs,options,
-      outputFolder,preview&&!settings.previewFolder,preview),msg=>{
+      outputFolder,previewSubfolder,preview),msg=>{
       if(msg.state==="busy")throw Error(msg.message)
       if(msg.state==="progress"){
         $("status").textContent=msg.message

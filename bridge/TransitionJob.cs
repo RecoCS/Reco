@@ -200,11 +200,18 @@ partial class Host {
         var nav=interior?TransitionNav.Open(b.Build,b.Map):null;
         var preset=Value(plan,"routePreset");
         var via=TransitionPresets.Resolve(b.Map,preset,nav);
-        string output=RecordingSettings.OutputFolder(Value(request,"outputFolder")??"");
-        if(output.Length>0&&!Directory.Exists(output))throw new IOException("录制目录不可用 "+output);
-        if(output.Length==0)output=VideoFolder(a.FileName);
+        string output=RecordingOutput(request,a.FileName);
+        var sources=jobs.Select(j=>{
+            var clip=(Row)plan[j.Tag];
+            var source=(Row)clip["demo"];
+            string original=Value(source,"original") as string;
+            string name=String.IsNullOrEmpty(original)?Value(source,"name") as string:Path.GetFileName(original);
+            return new RecordedSource(j.Data,Value(source,"sourceKey") as string,name??Path.GetFileName(j.FileName),
+                Value((Row)clip["player"],"name") as string,j.Take.Id,new[]{j.Round});
+        }).ToArray();
         string key=DateTime.Now.ToString("yyyyMMdd-HHmmss")+"-"+Guid.NewGuid().ToString("N").Substring(0,6);
-        string dir=Directory.CreateDirectory(Path.Combine(output,preview?"TransitionPreview":"Transitions",key)).FullName;
+        var names=new TransitionNames(output,key,sources[0],sources[1],a.Take.Recording.Format,preview||!sky);
+        string dir=Directory.CreateDirectory(names.Folder).FullName;
         string tmp=Directory.CreateDirectory(Path.Combine(Studio,"Capture","flight-"+key)).FullName;
         recordingLog=Path.Combine(dir,"recording.log");
         Progress("转场输出目录 · "+dir);
@@ -258,27 +265,21 @@ partial class Host {
             }
             if(edits!=null){
                 Progress("根据实拍相机时间对齐 A、B，导出两份带余量的剪辑素材");
-                for(int i=0;i<2;i++)edits[i].Publish(encoder,dir,jobs[i].Media);
+                for(int i=0;i<2;i++)edits[i].Publish(encoder,names,jobs[i].Media);
                 Progress(TransitionEdit.WriteGuide(dir,edits[0],edits[1]));
             }
             Progress("合成画面与现场音频，核对帧数和时长");
-            TransitionExport.Join(encoder,dir,jobs.Select(j=>j.Media).ToArray(),a.Take,b.Take,sky,preview||!sky,edits);
+            TransitionExport.Join(encoder,names,jobs.Select(j=>j.Media).ToArray(),a.Take,b.Take,sky,edits);
         }catch(Exception error){throw new IOException(error.Message+" · 诊断目录 "+tmp,error);}
         try{Directory.Delete(tmp,true);}catch(IOException){}catch(UnauthorizedAccessException){}
-        string result=Path.Combine(dir,preview||!sky?"preview.mp4":"transition."+a.Take.Recording.Format);
-        var sources=jobs.Select(j=>{
-            var clip=(Row)plan[j.Tag];
-            var source=(Row)clip["demo"];
-            return new RecordedSource(j.Data,Value(source,"sourceKey") as string,Value(source,"name") as string,
-                Value((Row)clip["player"],"name") as string,j.Take.Id,new[]{j.Round});
-        }).ToArray();
-        SaveVideo(result,output,"transition",preview,sources);
-        SaveVideo(Path.Combine(dir,"flight.mp4"),output,"flight",preview,sources);
+        string result=Path.Combine(dir,names.Mix),flight=Path.Combine(dir,names.Flight);
+        SaveVideo(result,output,names.Review?"review":"transition",preview,sources);
+        SaveVideo(flight,output,"flight",preview,sources);
         if(edits!=null)for(int i=0;i<2;i++)SaveVideo(Path.Combine(dir,edits[i].Name),output,i==0?"A":"B",preview,sources);
         SyncRecordedTags(sources.Select(s=>s.key));
         Send(new {state="done",folder=dir,file=result,
             clips=edits==null?null:edits.Select(e=>Path.Combine(dir,e.Name)).ToArray(),
             guide=edits==null?null:File.ReadAllText(Path.Combine(dir,"edit.txt")),
-            flight=Path.Combine(dir,"flight.mp4"),uncheckedMaps=missing});
+            flight,uncheckedMaps=missing});
     }
 }

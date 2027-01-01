@@ -28,6 +28,10 @@ function resolvePov(mode,profile){
   return null
 }
 const povNames={native:"仿 POV · 第一人称",fixed:"固定 POV · SteamID64",mod:"增强 POV · WangChuDi",spectator:"第一人称观战"}
+function recordingDestination(settings,preview){
+  return {outputFolder:(preview&&settings.previewFolder)||settings.recordingFolder||"",
+    previewSubfolder:preview&&!settings.previewFolder}
+}
 function previewSettings(settings){
   const [width,height]=settings.resolution.split("x").map(Number)
   return {...settings,resolution:width*3===height*4?"1440x1080":"1920x1080",

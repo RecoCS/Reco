@@ -15,9 +15,7 @@ partial class Host {
         internal Action<string,int[]> Published;
 
         internal CaptureNames(Row settings,string output,string steamId,int count) {
-            string name=Value(settings,"demo") as string;
-            if(name!=null)name=Regex.Replace(name,@"\.dem(?:\.info)?\z","",RegexOptions.IgnoreCase);
-            demo=Component(name,"Demo",100);
+            demo=DemoName(Value(settings,"demo") as string);
             player=Component(Value(settings,"player") as string,steamId,32);
             Folder=Path.Combine(output,demo);
             clips=Value(settings,"clips") as IList;
@@ -26,7 +24,10 @@ partial class Host {
                 throw new InvalidDataException("输出命名信息与镜头数量不一致");
         }
 
-        static string Component(string value,string fallback,int limit) {
+        internal static string DemoName(string name) {
+            return Component(Regex.Replace(name??"",@"\.dem(?:\.info)?\z","",RegexOptions.IgnoreCase),"Demo",100);
+        }
+        internal static string Component(string value,string fallback,int limit) {
             string safe=Regex.Replace(value??"",@"[<>:""/\\|?*\p{Cc}\p{Cf}]","_").Trim(' ','.');
             if(String.IsNullOrEmpty(safe))safe=fallback;
             var elements=StringInfo.ParseCombiningCharacters(safe);
