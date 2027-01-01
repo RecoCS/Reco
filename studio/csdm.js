@@ -11,6 +11,31 @@ const csdmTimeDisplay=new Intl.DateTimeFormat("zh-CN",{
   year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",hourCycle:"h23"
 })
 
+function perfectWorldTime(entry,now=Date.now()){
+  if(entry.game?.toLowerCase()!=="cs2")return null
+  const pattern=/^(\d{19})_0(?:\.dem)?$/i
+  const match=pattern.exec(entry.name)||pattern.exec(entry.path?.split(/[\\/]/).pop())
+  if(!match)return null
+  // Observed Perfect World CS2 layout. Keep all 19 digits until the time field is isolated.
+  const id=BigInt(match[1])
+  if((id>>54n)!==0x1ffn||![12n,41n,46n].includes(id&127n))return null
+  // Bits 7..45 track milliseconds. Estimate the base as the median of
+  // (original mtime - playback duration - elapsed), rounded to the minute.
+  const elapsed=Number((id>>7n)&((1n<<39n)-1n))
+  const time=Date.UTC(2017,2,24,9,40)+elapsed
+  return time>=Date.UTC(2023,8,27)&&time<=now?time:null
+}
+function withLibraryTime(entry){
+  const estimate=perfectWorldTime(entry)
+  return {...entry,time:estimate??Date.parse(entry.date||entry.modified),estimated:estimate!==null}
+}
+function libraryTimeText(entry,compact=false){
+  if(!Number.isFinite(entry.time))return ""
+  const time=csdmTimeDisplay.format(entry.time)
+  if(entry.estimated)return "比赛（推算） "+time
+  return compact?time:(entry.date?"比赛 ":"文件修改 ")+time
+}
+
 function csdmControls(){
   const pending=csdmWorking||csdmSyncing
   const editable=csdmTagsReady&&!pending
@@ -91,7 +116,7 @@ function renderCsdm(){
     node(info,"strong",name).title=name
     const meta=node(info,"div","")
     meta.className="csdm-card-meta"
-    const time=Number.isFinite(entry.time)?(entry.date?"比赛 ":"文件修改 ")+csdmTimeDisplay.format(entry.time):""
+    const time=libraryTimeText(entry)
     const match=[entry.map,entry.game?.toUpperCase()].filter(Boolean)
     if(match.length)node(meta,"small",match.join(" · "))
     if(time)node(meta,"small",time)
@@ -199,7 +224,7 @@ async function refreshCsdm(){
       if(msg.state==="csdmEntries")
         entries.push(...msg.entries.filter(({name,path})=>
           ![name,path?.split(/[\\/]/).pop()].some(value=>/s2dvr-current/i.test(value||"")))
-          .map(entry=>({...entry,time:Date.parse(entry.date||entry.modified)})))
+          .map(withLibraryTime))
       if(msg.state==="csdmDone")return msg
     })
     csdmEntries=entries

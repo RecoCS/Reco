@@ -199,6 +199,35 @@ const server=http.createServer((req,res)=>{
    $("players").children[0].click()
    if(selected.length!==1||selected[0].kills[0].tick!==1000)return fail("preserve-player")
    const transfer=nativeTransfer
+   {
+     // Synthetic Perfect World IDs. The newer match has an older file timestamp.
+     const date="2025-01-01T12:00:00Z",modified="2024-10-01T12:00:00Z"
+     const entries=[
+       {game:"cs2",name:"9207920090185289740_0",date,modified},
+       {game:"CS2",name:"renamed",path:"C:/demos/9207920549986889774_0.DEM",modified},
+       {game:"CS2",name:"9207920095868489769_0.dem",modified}
+     ]
+     nativeTransfer=async(request,receive)=>{
+       receive({state:"csdmEntries",entries})
+       return receive({state:"csdmDone",database:false})
+     }
+     await refreshCsdm()
+     const expected=[Date.UTC(2024,5,13,15,55),Date.UTC(2024,6,25,5,45),Date.UTC(2024,5,14,4,15)]
+     if(csdmEntries.length!==3||csdmEntries.some((entry,i)=>entry.time!==expected[i]||!entry.estimated)||
+        csdmEntries[0].date!==date||csdmEntries[0].modified!==modified||
+        csdmVisible[0]?.name!=="renamed"||!$("csdm-entries").textContent.includes("比赛（推算）"))
+       return fail("perfect-world-priority")
+     $("library-days").querySelector('[data-day="'+libraryDate(expected[1])+'"]').click()
+     if(csdmVisible.length!==1||csdmVisible[0].name!=="renamed")return fail("perfect-world-calendar")
+     $("library-period-all").click()
+     for(const name of ["match730_9207920090185289740_0.dem","9207920090185289740_1.dem",
+       "9207920090185289741_0.dem","9207907284591689740_0.dem","9189905691675807756_0.dem"]){
+       const fallback=withLibraryTime({game:"CS2",name,date,modified})
+       if(fallback.estimated||fallback.time!==Date.parse(date))return fail("perfect-world-fallback")
+     }
+     if(perfectWorldTime(entries[0],expected[0]-1)!==null)return fail("perfect-world-future")
+     if(withLibraryTime({...entries[2],game:"CSGO"}).time!==Date.parse(modified))return fail("perfect-world-game")
+   }
    let opened,lastTagChange,lastCreatedTag
    const tags=[{id:"1",name:"已观看",color:"#33ab84"}]
    const links=[{checksum:"c",tagId:"1"}]

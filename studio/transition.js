@@ -235,7 +235,8 @@
         node(info,"small",entry.path)
         const meta=node(row,"span","")
         node(meta,"b",entry.map||"CS2")
-        if(Number.isFinite(entry.time))node(meta,"small",csdmTimeDisplay.format(entry.time))
+        const time=libraryTimeText(entry,true)
+        if(time)node(meta,"small",time)
         row.onclick=()=>loadSide(target,report=>fromLibrary(entry,report))
       }
       offset+=40
