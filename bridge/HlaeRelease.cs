@@ -61,6 +61,9 @@ sealed class HlaeRelease {
     public static HlaeRelease Historical(Version version) {
         ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
         string tag="v"+version;
+        // Verified the official ZIP's detached signature with dtugend's key
+        // 824B99F860E1E2F5983BB920A6D25571F4C8B7B4 before pinning this hash.
+        if(tag=="v2.155.1")return new HlaeRelease(tag,"sha256:3b30dfaed060da438cb960549101141cf3a700b54365b58244a69093d21ff942");
         return FromAssets(tag,ReadText(Releases+"expanded_assets/"+tag));
     }
 
@@ -82,7 +85,7 @@ sealed class HlaeRelease {
         return FromAssets(tag, ReadText(Releases + "expanded_assets/" + tag));
     }
 
-    static HttpWebResponse Request(string url, bool binary) {
+    internal static HttpWebResponse Request(string url, bool binary) {
         var uri = new Uri(url);
         for (int i=0; i<5; i++) {
             if (uri.Scheme != "https" || !uri.IsDefaultPort ||
@@ -90,7 +93,7 @@ sealed class HlaeRelease {
                 (binary && uri.Host == "release-assets.githubusercontent.com")))
                 throw new InvalidDataException("更新链接不属于 GitHub 官方发布源");
             var req = (HttpWebRequest)WebRequest.Create(uri);
-            req.UserAgent = "CS-Demo-Studio-HLAE/0.2";
+            req.UserAgent = "RecoCS-HLAE/0.2";
             req.AllowAutoRedirect = false;
             req.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate;
             req.Timeout = binary ? 30000 : 12000;
@@ -112,7 +115,7 @@ sealed class HlaeRelease {
         throw new InvalidDataException("GitHub 重定向次数过多");
     }
 
-    static void Fetch(string url, Stream output, bool binary) {
+    internal static void Fetch(string url, Stream output, bool binary) {
         using (var response = Request(url, binary))
         using (var input = response.GetResponseStream()) {
             var buffer = new byte[65536];
@@ -126,7 +129,7 @@ sealed class HlaeRelease {
         }
     }
 
-    static string ReadText(string url) {
+    internal static string ReadText(string url) {
         using (var data = new MemoryStream()) {
             Fetch(url, data, false);
             return Encoding.UTF8.GetString(data.ToArray());

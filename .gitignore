@@ -1,5 +1,6 @@
 # Machine-local configuration and signing keys
 /bridge/host.json
+/bridge/recocs-host.json
 /bridge/csdm.txt
 *.pem
 *.key
@@ -27,9 +28,11 @@ node_modules/
 .vs/
 .vscode/
 /release/
+/.finesse/
 # Other local checkouts
 /advancedfx/
 /auto-highlights/
 /cs-demo-manager/
 /cs2-demo-upgrade/
 /demoparser/
+/upstream/

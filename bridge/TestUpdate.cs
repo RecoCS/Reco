@@ -30,6 +30,14 @@ class TestUpdate {
             Assert(serializer.Serialize(RecordingSettings.Handle(root,null)).Contains("\"beforeSeconds\":2.5"), "reload decimal settings");
             Assert((bool)prefs["roundKillFeed"]&&(bool)prefs["showPlayerInfo"]&&!(bool)prefs["showPlayerSteamId"],"migrate HUD settings");
             Assert((bool)prefs["autoVersion"]&&(string)prefs["speed"]=="1","auto match and speed migration");
+            Assert(!(bool)prefs["useCsdmLaunch"]&&(string)prefs["launchArgs"]=="-worldwide -insecure","recording launch defaults");
+            prefs["useCsdmLaunch"]=true;
+            prefs["launchArgs"]="";
+            RecordingSettings.Handle(root,prefs);
+            Assert(!(bool)prefs["useCsdmLaunch"]&&(string)prefs["launchArgs"]=="-worldwide -insecure","migrate old launch defaults");
+            prefs["useCsdmLaunch"]=true;
+            prefs["launchArgs"]="-console";
+            Assert((string)prefs["povMode"]=="auto"&&(string)prefs["povHud"]=="center"&&(bool)prefs["povStopAtDeath"],"POV migration preserves center HUD");
             prefs["speed"]="0.25";
             prefs["autoVersion"]=false;
             prefs["playerInfoPosition"]="bottom-right";
@@ -37,7 +45,45 @@ class TestUpdate {
             prefs["tickrate"] = 64;
             RecordingSettings.Handle(root,prefs);
             Assert(File.ReadAllText(file+".bak")==first, "back up prior settings");
+            Assert((bool)prefs["useCsdmLaunch"]&&(string)prefs["launchArgs"]=="-console","preserve explicit launch options");
             Assert(File.ReadAllText(file).Contains("\"speed\": \"0.25\"")&&File.ReadAllText(file).Contains("\"autoVersion\": false"),"speed and match preferences");
+            Assert((int)prefs["feedDuration"]==3000&&(bool)prefs["concatenateSequences"],"native feed and merged output defaults");
+            prefs["feedKeepAlpha"]=true;
+            prefs["feedComposite"]=false;
+            Assert((bool)prefs["hudFeed"]&&(string)prefs["hudCenter"]=="pov"&&(bool)prefs["radioGrenade"],"presentation defaults");
+            var gains=new System.Collections.Generic.Dictionary<string,object>{{"snd_roundend_volume_casual",0.0625m}};
+            prefs["musicVolumes"]=gains;
+            prefs["grenadeTrail"]=2.5m;
+            prefs["radioGrenade"]=false;
+            prefs["hudCenter"]="demo";
+            prefs["feedDuration"]=12;
+            prefs["feedRedBorder"]=false;
+            prefs["concatenateSequences"]=false;
+            RecordingSettings.Handle(root,prefs);
+            var saved=File.ReadAllText(file);
+            Assert(saved.Contains("\"radioGrenade\": false")&&saved.Contains("\"hudCenter\": \"demo\""),"save radio and HUD");
+            var restored=serializer.Serialize(RecordingSettings.Handle(root,null));
+            Assert(restored.Contains("\"snd_roundend_volume_casual\":0.0625")&&restored.Contains("\"grenadeTrail\":2.5"),"music gain and spectator trail duration");
+            gains["snd_mvp_volume;quit"]=0;
+            Reject(()=>RecordingSettings.Handle(root,prefs),"unknown music key");
+            gains.Remove("snd_mvp_volume;quit");
+            gains["snd_mvp_volume"]=1.2m;
+            Reject(()=>RecordingSettings.Handle(root,prefs),"invalid music gain");
+            gains.Remove("snd_mvp_volume");
+            prefs["grenadeTrail"]=9;
+            Reject(()=>RecordingSettings.Handle(root,prefs),"invalid trail duration");
+            prefs["grenadeTrail"]=0;
+            prefs["hudRadar"]="wrong";
+            Reject(()=>RecordingSettings.Handle(root,prefs),"invalid radar mode");
+            prefs["hudRadar"]="round";
+            Assert(!saved.Contains("feedKeepAlpha")&&!saved.Contains("feedComposite")&&
+                saved.Contains("\"feedDuration\": 12")&&saved.Contains("\"feedRedBorder\": false")&&
+                saved.Contains("\"concatenateSequences\": false"),"persist native settings without legacy overlay flags");
+            foreach(var duration in new[]{0m,1.5m,3601m}){
+                prefs["feedDuration"]=duration;
+                Reject(()=>RecordingSettings.Handle(root,prefs),"invalid kill feed lifetime "+duration);
+            }
+            prefs["feedDuration"]=3000;
             prefs["speed"]="0";
             Reject(()=>RecordingSettings.Handle(root,prefs),"invalid speed");
             prefs["speed"]="1";
@@ -52,6 +98,9 @@ class TestUpdate {
             prefs["favoriteSteamIds"]=new []{"76561198073049527","76561197964020430"};
             RecordingSettings.Handle(root,prefs);
             Assert(serializer.Serialize(RecordingSettings.Handle(root,null)).Contains("[\"76561198073049527\",\"76561197964020430\"]"),"SteamID64 list round-trip");
+            prefs["favoritePlayers"]=serializer.DeserializeObject("{\"76561198073049527\":{\"name\":\"常用队友\",\"uses\":3}}");
+            RecordingSettings.Handle(root,prefs);
+            Assert(serializer.Serialize(RecordingSettings.Handle(root,null)).Contains("\"uses\":3"),"favorite player nickname and use count round-trip");
             prefs["favoriteSteamIds"]=new []{"123"};
             Reject(()=>RecordingSettings.Handle(root,prefs),"invalid SteamID64");
             var updater = new HlaeUpdater(root, delegate {});

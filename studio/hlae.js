@@ -1,4 +1,29 @@
-(() => {
+let toolCheck=null
+function checkDemoTools(){
+  if(toolCheck||!globalThis.chrome?.runtime?.connectNative)return
+  const status=document.getElementById("tool-status")
+  status.dataset.state="checking"
+  const s2=document.getElementById("s2-version"),manager=document.getElementById("manager-version")
+  s2.textContent="检查 S2DVR…"
+  manager.textContent="检测 CS:DM…"
+  function label(el,value){
+    el.title=value
+    el.textContent=value.split(" · 更新失败")[0].split(" 检查失败")[0]+
+      (value.includes("失败")?" · 检查失败":"")
+  }
+  toolCheck=nativeTransfer({action:"checkDemoTools"},result=>result)
+    .then(result=>{
+      status.dataset.state=result.state
+      label(s2,result.s2)
+      label(manager,result.manager)
+    }).catch(e=>{
+      status.dataset.state="warning"
+      label(s2,"S2DVR 检查失败 · "+e.message)
+      label(manager,"CS:DM 检查失败 · "+e.message)
+    }).finally(()=>{toolCheck=null})
+}
+
+;(() => {
   const panel = document.getElementById("hlae")
   const text = document.getElementById("hlae-status")
   const button = document.getElementById("hlae-check")
@@ -18,6 +43,7 @@
   }
 
   async function check() {
+    checkDemoTools()
     button.disabled = true
     try {
       await chrome.runtime.sendMessage({type:"check-hlae"})
