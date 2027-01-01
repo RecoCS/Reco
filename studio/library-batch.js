@@ -88,14 +88,14 @@ async function prepareLibraryDemo(entry,options,players,report){
   const detected=Number(item.detected)||64
   const clips=plan(item.events,item.limit,detected,options.beforeSeconds,options.afterSeconds,item.rounds,item.clutches,
     pov!=="spectator"&&options.povStopAtDeath)
-  const jobs=playerJobs(item.path,clips,new Set(players),options,options.previewFolder||options.recordingFolder||item.output,
+  const {outputFolder,previewSubfolder}=recordingDestination(options,true)
+  const jobs=playerJobs(item.path,clips,new Set(players),options,outputFolder||item.output,
     detected,clips,item.events)
   if(!jobs.length)throw Error("所选玩家没有可录击杀")
   const ticks=rows=>rows.reduce((total,row)=>total+row.endTick-row.startTick,0)
   const captureSeconds=jobs.reduce((total,job)=>total+ticks(job.cfg.sequences),0)/detected
   const outputSeconds=jobs.reduce((total,job)=>total+ticks(job.clips),0)/detected/Number(options.speed)
-  const output=options.previewFolder||options.recordingFolder
-  const command=recordDemoCommand({...item,name:entry.name,sourceKey:entry.checksum||item.sourceKey},profile,jobs,options,output,!options.previewFolder,true)
+  const command=recordDemoCommand({...item,name:entry.name,sourceKey:entry.checksum||item.sourceKey},profile,jobs,options,outputFolder,previewSubfolder,true)
   return {name:entry.name,captureSeconds,outputSeconds,command,alternative:profile.alternative,
     targets:jobs.map(({id,name})=>({id,name})),missing:players.filter(id=>!jobs.some(job=>job.id===id))}
 }

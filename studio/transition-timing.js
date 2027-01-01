@@ -228,7 +228,7 @@ function transitionTiming(sides){
     const command={action:"recordTransition",plan,preview:previewOnly,
       studioStartup:{useCsdmLaunch:options.useCsdmLaunch,launchArgs:options.launchArgs,launchCfg:options.launchCfg},
       sky:plan.route==="sky",allowUnchecked:plan.route!=="interior"&&$("tp-unchecked").checked,autoVersion:settings.autoVersion,
-      outputFolder:(previewOnly&&settings.previewFolder)||settings.recordingFolder||""}
+      ...recordingDestination(settings,previewOnly)}
     capturing=true
     test.disabled=record.disabled=true
     try{

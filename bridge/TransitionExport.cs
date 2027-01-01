@@ -76,8 +76,10 @@ partial class Host {
                 ",fps="+fps+",tpad=stop_mode=clone:stop=2,trim=end_frame="+(first+second)+",format=yuv420p[v]"+
                 (audio?";[a0][a1]acrossfade=ns="+(n*48000L/fps)+"[a]":"");
         }
-        internal static void Join(string encoder,string dir,string[] files,TransitionTake a,TransitionTake b,bool sky,bool preview,
+        internal static void Join(string encoder,TransitionNames names,string[] files,TransitionTake a,TransitionTake b,bool sky,
             TransitionEdit[] edits=null){
+            string dir=names.Folder;
+            bool preview=names.Review;
             int fps=a.Fps;
             int first=a.Frames(a.End-a.Start),second=b.Frames(b.End-b.Start);
             int handleA=a.Frames(a.Handoff-a.Start),handleB=b.Frames(b.End-b.Handoff);
@@ -96,15 +98,15 @@ partial class Host {
             var options=a.Recording;
             string sound=options.Audio?" "+options.AudioCodec:" -an";
             string review=" -c:v libx264 -crf "+options.FinalCrf+" -preset veryfast -threads 6 -pix_fmt yuv420p -movflags +faststart";
-            string video=preview?"preview.mp4":"transition."+options.Format;
+            string video=names.Mix;
             RecordingRetry.Encode(encoder,dir,"合成转场",i=>"-i "+DirectCapture.Arg(files[0])+" -i "+DirectCapture.Arg(files[1])+
                 " -filter_complex_threads 4 -filter_complex "+DirectCapture.Arg(filter)+" -map [v]"+(options.Audio?" -map [a]":"")+
                 (preview?review:options.Delivery)+sound,video,Progress);
             CheckVideo(encoder,Path.Combine(dir,video),a.VideoWidth,a.Height,first+second,fps,0,options.Audio);
             int count=first+second-handleA-handleB;
-            RecordingRetry.Encode(encoder,dir,"生成独立运镜预览",i=>"-ss "+Num((double)handleA/fps)+" -i "+video+
-                " -t "+Num((double)count/fps)+review+sound,"flight.mp4",Progress);
-            CheckVideo(encoder,Path.Combine(dir,"flight.mp4"),a.VideoWidth,a.Height,count,fps,1,options.Audio);
+            RecordingRetry.Encode(encoder,dir,"生成独立运镜预览",i=>"-ss "+Num((double)handleA/fps)+" -i "+DirectCapture.Arg(video)+
+                " -t "+Num((double)count/fps)+review+sound,names.Flight,Progress);
+            CheckVideo(encoder,Path.Combine(dir,names.Flight),a.VideoWidth,a.Height,count,fps,1,options.Audio);
             File.WriteAllText(Path.Combine(dir,"join.json"),json.Serialize(new {fps,first,second,flightStartFrame=handleA,
                 flightFrames=count,blendFrames=blend,sky,preview}));
         }

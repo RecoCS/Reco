@@ -13,7 +13,7 @@ partial class Host {
         internal readonly double Flight,Extra;
         internal int InFrame,OutFrame,CutFrame;
         internal bool Measured;
-        internal string Name {get{return (Take.Outgoing?"A-out.":"B-in.")+Take.Recording.Format;}}
+        internal string Name {get;private set;}
         internal int Count {get{return OutFrame-InFrame;}}
         internal int Handle {get{return Take.Outgoing?Count-CutFrame:CutFrame;}}
         int Frames(int ticks){return Take.Frames(ticks);}
@@ -48,7 +48,9 @@ partial class Host {
             CutFrame=cut-InFrame;
             if(Count<1)throw new InvalidDataException("剪辑素材无可用画面");
         }
-        internal void Publish(string encoder,string dir,string source){
+        internal void Publish(string encoder,TransitionNames names,string source){
+            string dir=names.Folder;
+            Name=Take.Outgoing?names.FlyOut:names.FlyIn;
             int n=TransitionExport.CheckVideo(encoder,source,Take.VideoWidth,Take.Height,
                 Frames(Take.End-Take.Start),Take.CaptureFps,Take.Tolerance,Take.Recording.Audio);
             string cam=Path.Combine(dir,Take.Outgoing?"A.cam":"B.cam");

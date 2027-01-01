@@ -2,7 +2,7 @@
 const recordingHistory=(()=>{
   const panel=$("record-history"),track=$("history-track"),labels=$("history-labels")
   const files=$("history-files"),scroll=$("history-scroll"),status=$("history-status")
-  const types={clip:"镜头",transition:"转场",flight:"独立运镜",A:"转出素材",B:"转入素材"}
+  const types={clip:"镜头",transition:"转场",review:"转场参考片",flight:"独立运镜",A:"转出素材",B:"转入素材"}
   let lastPlayer,current,key,items=[],zoom=1,selection,pending=false,serial=0,signature=""
   const player=()=>current===demo?chosenId:null
   const linkedTo=s=>(s.key===key||s.checksum===key)&&(!player()||s.steamId===player())

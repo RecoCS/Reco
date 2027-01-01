@@ -8,6 +8,12 @@ run("worker.js")
 run("transition-events.js")
 run("transition-plan.js")
 
+const folders={previewFolder:"E:/Preview Export",recordingFolder:"D:/Formal Export"}
+assert.deepEqual(recordingDestination(folders,true),{outputFolder:folders.previewFolder,previewSubfolder:false})
+assert.deepEqual(recordingDestination(folders,false),{outputFolder:folders.recordingFolder,previewSubfolder:false})
+assert.deepEqual(recordingDestination({...folders,previewFolder:""},true),{outputFolder:folders.recordingFolder,previewSubfolder:true})
+assert.deepEqual(recordingDestination(DEFAULTS,true),{outputFolder:"",previewSubfolder:true})
+
 const {roster}=require("./test-fixture.cjs")()
 const [id,victim,other]=roster.map(p=>p.id)
 const demoData={

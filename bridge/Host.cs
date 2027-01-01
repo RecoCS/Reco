@@ -147,6 +147,12 @@ partial class Host {
    LogRecording(text);
    try{Send(new {state="progress",message=text});}catch(IOException){}
  }
+ internal static string RecordingOutput(Dictionary<string,object> request,string path){
+   string output=RecordingSettings.OutputFolder(Value(request,"outputFolder")??"");
+   if(output.Length>0&&!Directory.Exists(output))throw new IOException("录制目录当前不可用："+output);
+   if(output.Length==0)output=VideoFolder(path);
+   return true.Equals(Value(request,"previewSubfolder"))?Path.Combine(output,"Preview"):output;
+ }
  static void RecordBatch(Dictionary<string,object> request){
    try{
      var logs=Directory.CreateDirectory(Path.Combine(Studio,"Logs"));
@@ -158,10 +164,7 @@ partial class Host {
    int protocol=Protocol(path);
    if(protocol!=Convert.ToInt32(request["expectedProtocol"]))throw new InvalidDataException("Demo 已变化，请重新导入");
    bool automatic=true.Equals(request["autoVersion"]);
-   string output=RecordingSettings.OutputFolder(Value(request,"outputFolder")??"");
-   if(output.Length>0&&!Directory.Exists(output))throw new IOException("录制目录当前不可用："+output);
-   if(output.Length==0)output=VideoFolder(path);
-   if(true.Equals(Value(request,"previewSubfolder")))output=Path.Combine(output,"Preview");
+   string output=RecordingOutput(request,path);
    int expected=Convert.ToInt32(request["gameProtocol"]);
    Patch(expected);
    bool steam=true.Equals(Value(request,"steam"));

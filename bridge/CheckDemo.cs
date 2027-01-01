@@ -291,8 +291,36 @@ class CheckDemo {
             }
         }
     }
+    static Host.TransitionNames TransitionOutput(string root,string key,string format,bool review){
+        var a=new Host.RecordedSource{rounds=new[]{7},player="Mads: A",name="比赛 A.dem"};
+        var b=new Host.RecordedSource{rounds=new[]{12},steamId="76561198000000001",name="demoB.DEM.info"};
+        return new Host.TransitionNames(root,key,a,b,format,review);
+    }
+    static void TestTransitionNames(){
+        string root=AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\');
+        var request=new Row{{"outputFolder",root},{"preview",true},{"previewSubfolder",true}};
+        string preview=Host.RecordingOutput(request,"a.dem");
+        Require(preview==Path.Combine(root,"Preview"),"use ordinary fallback preview directory");
+        request["previewSubfolder"]=false;
+        Require(Host.RecordingOutput(request,"a.dem")==root,"explicit preview root");
+        request["preview"]=false;
+        var names=TransitionOutput(Host.RecordingOutput(request,"a.dem"),"first","mov",false);
+        const string pair="R7_Mads_ A_R12_76561198000000001_比赛 A_demoB";
+        Require(names.Folder==Path.Combine(root,"transition","transition_"+pair,"first")&&
+            names.FlyOut=="flyout_R7_Mads_ A_比赛 A.mov"&&names.FlyIn=="flyin_R12_76561198000000001_demoB.mov"&&
+            names.Mix=="mix_"+pair+".mov"&&names.Flight=="mix_flight_"+pair+".mp4","transition folder and file stems");
+        var next=TransitionOutput(root,"second","mov",true);
+        Require(next.Mix=="mix_"+pair+".mp4"&&next.Folder!=names.Folder&&
+            Path.GetDirectoryName(next.Folder)==Path.GetDirectoryName(names.Folder),"separate takes in one group");
+        var source=new Host.RecordedSource{rounds=new[]{25},player=new string('X',32),name=new string('长',100)+".dem"};
+        var longNames=new Host.TransitionNames(preview,"20260101-012345-abcdef",source,source,"mkv",true);
+        foreach(string name in new[]{longNames.FlyOut,longNames.FlyIn,longNames.Mix,longNames.Flight})
+            Require(Path.Combine(longNames.Folder,name).Length<260&&name.Contains("R25_"),"long transition path");
+    }
     static void TestEditExport(){
-        string dir=Directory.CreateDirectory(Path.Combine(Path.GetTempPath(),"reco-edit-"+Guid.NewGuid().ToString("N"))).FullName;
+        string root=Directory.CreateDirectory(Path.Combine(Path.GetTempPath(),"reco-edit-"+Guid.NewGuid().ToString("N"))).FullName;
+        var names=TransitionOutput(root,"preview","mp4",true);
+        string dir=Directory.CreateDirectory(names.Folder).FullName;
         var encoder=Host.RecordingFfmpeg();
         var edits=EditFixture();
         var files=new string[2];
@@ -304,13 +332,17 @@ class CheckDemo {
                     (i==0?400:800)+":sample_rate=48000 -t "+(i==0?"10.05":"9.016667")+" -c:v libx264 -preset ultrafast -c:a aac "+k+".mp4");
                 File.WriteAllText(Path.Combine(dir,k+".cam"),"cam\n2\nchannels\ndata\n"+(i==0?"607.001":"1600.46985")+" 0 0 0 0 0 0 90");
                 File.WriteAllText(Path.Combine(dir,k+"-verification.json"),parser.Serialize(new {start=i==0?613.517:1600.40625}));
-                edit.Publish(encoder,dir,files[i]);
+                edit.Publish(encoder,names,files[i]);
             }
-            Host.TransitionEdit.WriteGuide(dir,edits[0],edits[1]);
-            Host.TransitionExport.Join(encoder,dir,files,edits[0].Take,edits[1].Take,false,true,edits);
+            string guide=Host.TransitionEdit.WriteGuide(dir,edits[0],edits[1]);
+            var info=parser.Deserialize<Row>(File.ReadAllText(Path.Combine(dir,"edit.json")));
+            Require(guide.Contains(names.FlyOut)&&guide.Contains(names.FlyIn)&&
+                Equals(((Row)info["A"])["file"],names.FlyOut)&&Equals(((Row)info["B"])["file"],names.FlyIn),"guide uses published names");
+            Host.TransitionExport.Join(encoder,names,files,edits[0].Take,edits[1].Take,false,edits);
             Require(edits[0].Count==600&&edits[1].Count==537,"published handle lengths");
             // Reuse the 60 fps sources at two different delivery rates.
-            string muted=Directory.CreateDirectory(Path.Combine(dir,"muted")).FullName;
+            var mutedNames=TransitionOutput(root,"muted","mkv",true);
+            string muted=Directory.CreateDirectory(mutedNames.Folder).FullName;
             var fast=EditFixture();
             for(int i=0;i<2;i++){
                 var t=fast[i].Take;
@@ -318,19 +350,20 @@ class CheckDemo {
                 string file=Path.Combine(muted,i==0?"A.mkv":"B.mkv");
                 Host.RoundCapture.RunTool(encoder,muted,"-v error -i "+Host.DirectCapture.Arg(files[i])+
                     " -an -c:v copy "+Host.DirectCapture.Arg(file));
-                fast[i].Publish(encoder,muted,file);
+                fast[i].Publish(encoder,mutedNames,file);
             }
-            Host.TransitionExport.Join(encoder,muted,files,fast[0].Take,fast[1].Take,false,true,fast);
-            string slow=Directory.CreateDirectory(Path.Combine(dir,"slow")).FullName;
+            Host.TransitionExport.Join(encoder,mutedNames,files,fast[0].Take,fast[1].Take,false,fast);
+            var slow=TransitionOutput(root,"slow","mov",false);
+            Directory.CreateDirectory(slow.Folder);
             foreach(var edit in edits){
                 var t=edit.Take;
                 t.Fps=30;t.Recording.Speed=.5;t.Recording.Format="mov";
                 t.Recording.Codec="prores";t.Recording.Options="-profile:v 2 -pix_fmt yuv422p10le";
             }
-            Host.TransitionExport.Join(encoder,slow,files,edits[0].Take,edits[1].Take,true,false);
+            Host.TransitionExport.Join(encoder,slow,files,edits[0].Take,edits[1].Take,true);
             Console.WriteLine("240 fps muted MKV and slow-motion ProRes MOV passed");
             Console.WriteLine("Separate tracks, CAM synchronization and review mix passed");
-        }finally{Directory.Delete(dir,true);}
+        }finally{Directory.Delete(root,true);}
     }
     static void TestRecordingRetry(){
         int calls=0;
@@ -766,6 +799,7 @@ class CheckDemo {
             TestSwitch();
             TestDirectCapture();
             TestTransitions();
+            TestTransitionNames();
             TestPresentationAndHistory();
             TestSteamConfigProtection();
             TestAttachedProcess();
