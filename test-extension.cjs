@@ -69,17 +69,17 @@ async function test(){
         assert.ok(typeof cached.result.value==="string"&&cached.result.value.endsWith(".dem"),cached.result.description)
       }
       const test=await run(`(()=>{const picks=[...document.querySelectorAll("#players button:not(:disabled)")].slice(0,2)
-        picks.forEach(x=>{if(!chosenIds.has(x.dataset.id))x.click()})
-        const jobs=playerJobs(sourcePath,selected,chosenIds,settings,demo.output,demo.detected)
+        picks.forEach(x=>{x.click()})
+        const jobs=playerJobs(sourcePath,selected,new Set([chosenId]),settings,demo.output,demo.detected)
         return [jobs.length,jobs.every(job=>job.cfg.sequences.every(seq=>seq.playerCameras[0].playerSteamId===job.id)),
-          $("record").disabled,$("export").disabled,jobsZip(jobs).size>0,!!sourcePath,
+          $("record").disabled,$("export").disabled,jobs[0]?.id===picks.at(-1).dataset.id,!!sourcePath,
           demo.rounds.length,jobs.every(j=>j.cfg.sequences.every(s=>s.showOnlyDeathNotices&&s.playersOptions.length===1
             &&s.playersOptions[0].steamId===j.id&&s.playersOptions[0].highlightKill&&!s.showXRay&&!s.showAssists
             &&s.deathNoticesDuration>(s.endTick-s.startTick)/demo.detected)),
           jobs.every(j=>j.cfg.ffmpegSettings.outputParameters.includes("drawtext=")&&j.cfg.ffmpegSettings.outputParameters.includes(playerLabel(j,settings.showPlayerSteamId))),
           jobs.map(j=>[j.cfg.sequences.length,j.cuts?.length]),settings.resolution,settings.framerate,demo.profile.game,demo.profile.canInstall,settings.autoVersion,settings.speed]})()`)
-      console.log("jobs, cameras, record disabled, export disabled, zip, path",test)
-      assert.ok(test[0]>=2&&test[1]&&test[2]===!summary[4]&&!test[3]&&test[4]&&test[5])
+      console.log("jobs, cameras, record disabled, export disabled, last pick, path",test)
+      assert.ok(test[0]===1&&test[1]&&test[2]===!summary[4]&&!test[3]&&test[4]&&test[5])
       assert.ok(test[6]>0&&test[7]&&test[8])
     }
   } finally {await send("Browser.close").catch(()=>{})}

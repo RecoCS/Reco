@@ -28,6 +28,8 @@ function showCsdmTags(preferred){
     select.replaceChildren(new Option(label,""))
     if(id==="csdm-tag-filter")select.add(new Option("无标签","untagged"))
     for(const tag of csdmTags.values())select.add(new Option(tag.name,tag.id))
+    if(id==="csdm-tag-filter"&&csdmEntries.some(e=>e.recorded)&&![...csdmTags.values()].some(t=>t.name==="已录制"))
+      select.add(new Option("已录制","recorded"))
     select.value=[...select.options].some(option=>option.value===value)?value:""
   }
 }
@@ -38,7 +40,9 @@ function renderCsdm(){
   const order=direction==="asc"?1:-1
   const matches=csdmEntries.filter(entry=>{
     const tags=csdmLinks.get(entry.checksum)
-    const tagged=!filter||(filter==="untagged"?!tags?.size:tags?.has(filter))
+    const recorded=entry.recorded||[...(tags||[])].some(id=>csdmTags.get(id)?.name==="已录制")
+    const tagged=!filter||(filter==="untagged"?!tags?.size&&!recorded:
+      filter==="recorded"||csdmTags.get(filter)?.name==="已录制"?recorded:tags?.has(filter))
     return tagged&&matchesLibrarySize(entry.bytes,sizeFilter)&&
       [entry.name,entry.map,entry.path,entry.game].some(value=>value?.toLowerCase().includes(search))
   }).sort((a,b)=>{
@@ -101,10 +105,12 @@ function renderCsdm(){
       path.title=entry.path
     }
     const links=csdmLinks.get(entry.checksum)
-    if(links?.size){
+    if(links?.size||entry.recorded){
       const chips=node(info,"div","")
       chips.className="csdm-chips"
-      for(const id of links){
+      if(entry.recorded&&![...(links||[])].some(id=>csdmTags.get(id)?.name==="已录制"))
+        node(chips,"span","已录制").className="csdm-chip"
+      for(const id of links||[]){
         const tag=csdmTags.get(id)
         if(!tag)continue
         const chip=node(chips,"span","")
@@ -202,6 +208,7 @@ async function refreshCsdm(){
     const checksums=new Set(entries.map(entry=>entry.checksum))
     for(const id of csdmSelected)if(!checksums.has(id))csdmSelected.delete(id)
     csdmHasDatabase=result.database
+    showCsdmTags()
     csdmTagsReady=false
     const status=detected?.manager?"已检测到本机 CS:DM":
       detected?.configured?"已找到 CS:DM 数据，未找到程序":"未检测到 CS:DM"
@@ -219,6 +226,7 @@ async function refreshCsdm(){
   }finally{
     csdmWorking=false
     csdmControls()
+    $("csdm-library").dispatchEvent(new Event("libraryrefreshed"))
   }
 }
 async function pollCsdmTags(){
@@ -263,15 +271,21 @@ function changeCsdmTag(add){
 function showStudioPage(){
   const library=location.hash==="#csdm"&&!$("nav-csdm").hidden
   const preferencesPage=location.hash==="#settings"
-  if($("csdm-library").hidden===library||$("settings-page").hidden===preferencesPage)window.scrollTo(0,0)
+  const transition=location.hash==="#transition"
+  const editor=!library&&!preferencesPage&&!transition
+  if($("csdm-library").hidden===library||$("settings-page").hidden===preferencesPage||
+    $("transition-page").hidden===transition)window.scrollTo(0,0)
+  if(!transition)$("transition-picker").close()
   $("csdm-library").hidden=!library
   $("settings-page").hidden=!preferencesPage
-  $("editor-page").hidden=library||preferencesPage
+  $("transition-page").hidden=!transition
+  $("editor-page").hidden=!editor
   $("nav-csdm").setAttribute("aria-current",library?"page":"false")
-  $("nav-edit").setAttribute("aria-current",library||preferencesPage?"false":"page")
+  $("nav-edit").setAttribute("aria-current",editor?"page":"false")
+  $("nav-transition").setAttribute("aria-current",transition?"page":"false")
   $("nav-settings").setAttribute("aria-current",preferencesPage?"page":"false")
   $("home-link").hash=$("nav-csdm").hidden?"edit":"csdm"
-  document.title="Reco · "+(library?"录像库":preferencesPage?"设置":"录制工作台")
+  document.title="Reco · "+(library?"录像库":preferencesPage?"设置":transition?"转场":"录制工作台")
   if(!library)return
   if(!csdmLoaded)renderCsdm()
   else renderLibraryBatch()

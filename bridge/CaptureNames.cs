@@ -12,6 +12,7 @@ partial class Host {
         readonly IList clips;
         readonly Row combined;
         internal readonly string Folder;
+        internal Action<string,int[]> Published;
 
         internal CaptureNames(Row settings,string output,string steamId,int count) {
             string name=Value(settings,"demo") as string;
@@ -74,7 +75,13 @@ partial class Host {
                 string targetVideo=videoStem==null?null:Path.Combine(Folder,videoStem+suffix+Path.GetExtension(video));
                 string targetAlpha=alphaStem==null?null:Path.Combine(Folder,alphaStem+suffix+Path.GetExtension(alpha));
                 if(Exists(targetVideo)||Exists(targetAlpha))continue;
-                if(targetVideo!=null)Transfer(Path.Combine(dir,video),targetVideo,progress);
+                if(targetVideo!=null){
+                    Transfer(Path.Combine(dir,video),targetVideo,progress);
+                    if(Published!=null){
+                        var info=index<0?combined:(Row)clips[index];
+                        Published(targetVideo,((IList)info["rounds"]).Cast<object>().Select(Convert.ToInt32).Distinct().ToArray());
+                    }
+                }
                 if(targetAlpha!=null)Transfer(Path.Combine(dir,alpha),targetAlpha,progress);
                 return;
             }

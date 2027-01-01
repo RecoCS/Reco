@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Reco",
-  "version": "0.12.0",
+  "version": "0.15.0",
   "action": {
     "default_title": "打开 Reco",
     "default_icon": {

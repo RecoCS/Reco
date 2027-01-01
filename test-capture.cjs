@@ -93,17 +93,23 @@ for(const [composite,keepAlpha,redBorder,speed,format="mp4",preset="custom",prev
   const rounds=[{start:64,end:512},{start:576,end:768}]
   const all=events.map(event=>plan([event],768,64,.5,.5,rounds)[0])
   const settings={...DEFAULTS,encodingPreset:preset,videoFormat:format,framerate:300,
-    resolution:preset==="p1s"?"240x180":"320x180",feedComposite:composite,feedKeepAlpha:keepAlpha,feedRedBorder:redBorder,
+    resolution:preset==="p1s"?"240x180":"320x180",feedRedBorder:redBorder,
     speed:String(speed),chroma:"444"}
   if(preview)Object.assign(settings,previewSettings(settings),{resolution:"320x180"})
   const [job]=playerJobs("D:\\match.dem",[all[0],all[2],all[3]],new Set([id]),settings,null,64,all,events)
   const container=job.cfg.ffmpegSettings.videoContainer
-  assert.deepEqual(job.feed.clips.map(clip=>clip.map(e=>e.tick)),[[128],[128,256,384],[640]])
-  assert(job.feed.clips.flat().every(e=>e.attacker==="录制玩家"&&e.victim.startsWith("对手 ")))
-  assert(job.cfg.sequences.every(sequence=>!sequence.playersOptions[0].showKill&&
+  assert(!job.feed)
+  assert(job.cfg.sequences.every(sequence=>sequence.playersOptions[0].showKill&&
     sequence.cfg.includes("cl_crosshairsize 3.5")))
+  // Old extensions can still send a studioFeed. Exercise that bridge contract
+  // with an explicit fixture independent of the native recording planner.
+  const clips=[[128],[128,256,384],[640]].map(ticks=>ticks.map(tick=>({
+    tick,attacker:"录制玩家",victim:"对手 "+tick,weapon:"ak47",attackerTeam:2,victimTeam:3,
+    revenge:false,domination:false,blind:false,noScope:false,airborne:false,smoke:tick===256,
+    penetration:0,headshot:true,spin:false
+  })))
   fs.writeFileSync(path.join(source,"fixture.json"),JSON.stringify({...job.cfg,roundCuts:job.cuts,
-    sourceRate:64,speed,studioFeed:{...job.feed,style:null},studioEncoding:job.encoding}))
+    sourceRate:64,speed,studioFeed:{clips,composite,keepAlpha,redBorder},studioEncoding:job.encoding}))
   try{
     const dest=run(process.argv[2],["--capture",source])
     const files=fs.readdirSync(dest).sort()
@@ -184,26 +190,24 @@ if(!previewOnly){
     const events=clips.flatMap(c=>c.kills.map(k=>({tick:k.tick,attacker_steamid:id,attacker_name:"Mads",user_name:"Target",
       user_steamid:"76561198000000002",attacker_team_num:2,user_team_num:3,weapon:"ak47",total_rounds_played:c.round-1})))
     const [job]=playerJobs("E:\\sample.dem",clips,new Set([id]),{...DEFAULTS,framerate:30,
-      resolution:"320x180",feedKeepAlpha:true},null,64,clips,events)
+      resolution:"320x180",concatenateSequences:false},null,64,clips,events)
     fs.writeFileSync(path.join(source,"fixture.json"),JSON.stringify({...job.cfg,roundCuts:job.cuts,sourceRate:64,speed:1,
-      studioFeed:{...job.feed,style:null},studioEncoding:job.encoding,studioNames:captureNames(title+".dem","Mads",clips)}))
+      studioEncoding:job.encoding,studioNames:captureNames(title+".dem","Mads",clips)}))
     const folder=run(process.argv[2],["--capture",source])
     assert.equal(folder,path.join(source,title))
     assert.deepEqual(fs.readdirSync(folder).sort(),[
-      "1k_R24_AK47_Mads_"+title+".mp4","1k_R24_AK47_Mads_Alpha_"+title+".mov",
-      "5k_1v3_R22_AK47_Mads_"+title+".mp4","5k_1v3_R22_AK47_Mads_Alpha_"+title+".mov"
+      "1k_R24_AK47_Mads_"+title+".mp4","5k_1v3_R22_AK47_Mads_"+title+".mp4"
     ].sort())
-    console.log("Round videos and standalone alpha published directly inside the Demo folder")
+    console.log("Round videos published directly inside the Demo folder")
     const fixture=JSON.parse(fs.readFileSync(path.join(source,"fixture.json"),"utf8"))
-    fixture.concatenateSequences=true
-    fixture.studioFeed.composite=true
+    fixture.concatenateSequences=DEFAULTS.concatenateSequences
     fixture.studioNames.demo="merged.dem"
     fs.writeFileSync(path.join(source,"fixture.json"),JSON.stringify(fixture))
     const merged=run(process.argv[2],["--capture",source])
     const outputs=fs.readdirSync(merged)
     assert.equal(outputs.filter(file=>file.endsWith(".mp4")).length,1)
-    assert.equal(outputs.filter(file=>file.endsWith(".mov")).length,2)
-    console.log("Merged video and separate alpha layers published together")
+    assert.equal(outputs.length,1)
+    console.log("One merged video without alpha layers")
   }finally{
     fs.rmSync(source,{recursive:true,force:true})
   }

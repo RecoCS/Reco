@@ -72,7 +72,7 @@ partial class Host {
         }
         return owner;
     }
-    static void PickDemo(string[] args,BinaryReader input){
+    static void PickDemo(string[] args,BinaryReader input,bool timeline){
         var owner=GetOwner(args);
         using(var dialog=new OpenFileDialog()){
             dialog.Title="选择 CS2 比赛录像";
@@ -86,14 +86,14 @@ partial class Host {
                 file=Path.ChangeExtension(file,null);
                 if(!File.Exists(file))throw new FileNotFoundException("这是官匹信息文件，请先在 CS2 下载同名 .dem 比赛录像");
             }
-            OpenDemo(file,input);
+            OpenDemo(file,input,timeline);
         }
     }
 
-    static void OpenDemo(string file,BinaryReader input){
+    static void OpenDemo(string file,BinaryReader input,bool timeline){
         file=ValidDemo(file);
         Send(new {state="parsing",name=Path.GetFileName(file)});
-        AnalyzeDemo(file,Send,null,input);
+        AnalyzeDemo(file,Send,null,input,timeline);
     }
 
     // Run the local analyzer directly, independently of the CS:DM daemon.
@@ -134,12 +134,16 @@ partial class Host {
                 }
             }
         }
-        report(new {state="browserReady",path=playback,original=uploaded?null:original,conversion=conversion,
+        report(new {state="browserReady",sourceKey=SourceKey(original),path=playback,original=uploaded?null:original,conversion=conversion,
             converted=converted,convertedFile=converted?path:null,output=VideoFolder(playback),useUploaded=useUploaded,
             name=Path.GetFileName(original)});
     }
 
-    internal static void AnalyzeDemo(string path,Action<object> report,string importName=null,BinaryReader input=null) {
+    static string SourceKey(string file){
+        var header=ReadCsdmDemoHeader(file);
+        return header==null?null:header.checksum;
+    }
+    internal static void AnalyzeDemo(string path,Action<object> report,string importName=null,BinaryReader input=null,bool timeline=false) {
             string original=path,conversion;
             try{path=UpgradeDemo(original,importName??Path.GetFileName(original),report,out conversion);}
             catch(Exception error){
@@ -151,17 +155,29 @@ partial class Host {
                 return;
             }
             Row data;
-            try{data=ReadAnalyzedDemo(SafeDemoPath(path,path!=original));}
-            catch(InvalidDataException){
-                if(path==original)throw;
-                path=original;
-                conversion="CS:DM 无法解析转换副本，已回退原片";
-                data=ReadAnalyzedDemo(SafeDemoPath(path));
+            while(true){
+                try{data=ReadAnalyzedDemo(SafeDemoPath(path,path!=original));break;}
+                catch(InvalidDataException){
+                    if(path!=original){
+                        path=original;
+                        conversion="CS:DM 无法解析转换副本，已回退原片";
+                        continue;
+                    }
+                    if(!timeline||input==null)throw;
+                    ReadInBrowser(input,report,path,original,conversion,importName!=null);
+                    return;
+                }
             }
             var roster=new List<object>();
+            var matchRounds=Value(data,"rounds") as IList;
+            var firstRound=matchRounds!=null&&matchRounds.Count>0?matchRounds[0] as Row:null;
             foreach(var item in (Row)data["players"]){
                 var p=(Row)item.Value;
-                roster.Add(new {id=item.Key,name=p["name"],userId=p["userId"]});
+                var team=Value(p,"team") as Row;
+                string letter=Value(team,"letter") as string;
+                roster.Add(new {id=item.Key,name=p["name"],userId=p["userId"],
+                    team=Value(team,"name")??Value(p,"teamName"),
+                    side=Value(firstRound,"team"+letter+"Side")??Value(p,"startSide")});
             }
             var header=new {map_name=data["mapName"],network_protocol=Convert.ToString(data["networkProtocol"]),
                 game=data["game"],build_number=data["buildNumber"],date=data["date"],checksum=data["checksum"],
@@ -170,7 +186,8 @@ partial class Host {
             if(data.ContainsKey("rounds") && data["rounds"] is IEnumerable){
                 foreach(Row round in (IEnumerable)data["rounds"]){
                     if(!round.ContainsKey("startTick"))continue;
-                    rounds.Add(new {round=Value(round,"number"),start=round["startTick"],end=Value(round,"endOfficiallyTick")});
+                    rounds.Add(new {round=Value(round,"number"),start=round["startTick"],freezeEnd=Value(round,"freezeTimeEndTick"),
+                        wonAt=Value(round,"endTick"),end=Value(round,"endOfficiallyTick")});
                 }
             }
             var clutches=new List<object>();
@@ -205,13 +222,18 @@ partial class Host {
             }
             bool upgraded=path!=original||VerifiedConversion(path);
             var playback=SafeDemoPath(path,upgraded);
-            report(new {state="ready",path=playback,original=original,conversion=conversion,converted=upgraded,convertedFile=upgraded?path:null,output=VideoFolder(playback),name=Path.GetFileName(original),roster=roster,events=events,
-                header=header,rounds=rounds,clutches=clutches,limit=data["tickCount"],detected=data["tickrate"]});
+            string timelineWarning=null;
+            if(timeline){
+                report(new {state="analyzing",message="正在提取射击、伤害、换弹和切枪记录…"});
+                timelineWarning=TransitionEvents(playback,data,report);
+            }
+            report(new {state="ready",sourceKey=SourceKey(original),path=playback,original=original,conversion=conversion,converted=upgraded,convertedFile=upgraded?path:null,output=VideoFolder(playback),name=Path.GetFileName(original),roster=roster,events=events,
+                header=header,rounds=rounds,clutches=clutches,limit=data["tickCount"],detected=data["tickrate"],timelineWarning});
     }
 
     // A browser drop provides bytes but no original Windows path. Store one
     // local, content-addressed copy for analysis, export and recording.
-    static void CacheDemo(BinaryReader input,long size,bool analyze,string name){
+    static void CacheDemo(BinaryReader input,long size,bool analyze,string name,bool timeline){
         if(size<16||size>Int32.MaxValue)throw new InvalidDataException("拖入的文件超出支持范围，请改用“选择 Demo”");
         var dir=CacheDir();
         var temp=Path.Combine(dir.FullName,Guid.NewGuid().ToString("N")+".part");
@@ -235,7 +257,7 @@ partial class Host {
             else if(HashFile(dest)!=digest)throw new IOException("已有副本校验失败");
             if(analyze){
                 Send(new {state="analyzing"});
-                AnalyzeDemo(dest,Send,name,input);
+                AnalyzeDemo(dest,Send,name,input,timeline);
             }else Send(new {state="cached",path=dest,output=VideoFolder(dest)});
         } finally {if(File.Exists(temp))File.Delete(temp);}
     }

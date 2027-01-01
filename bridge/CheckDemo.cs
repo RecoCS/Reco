@@ -7,6 +7,331 @@ using Row=System.Collections.Generic.Dictionary<string,object>;
 class CheckDemo {
     static readonly JavaScriptSerializer parser=new JavaScriptSerializer();
     static void Require(bool ok,string reason){if(!ok)throw new Exception(reason);}
+    static void TestTransitions(){
+        var a=new Host.Lens{x=-120,y=10,z=60,pitch=3,yaw=179,fov=93};
+        var b=new Host.Lens{x=120,y=20,z=75,pitch=-3,yaw=-179,fov=90};
+        var log=new System.Collections.Generic.List<object>();
+        var path=Host.TransitionPath.Bridge(a,b,"de_mirage",1.25,2.5,null,null,log);
+        Require(path[0].Length==61&&path[1].Length==121&&path[0][0].Distance(a)<1e-6&&
+            path[0].Last().Distance(path[1][0])<1e-6&&path[1].Last().Distance(b)<1e-6&&
+            Math.Abs(path[0].Last().yaw-path[1][0].yaw)<1e-6&&Math.Abs(path[0].Last().yaw-180)<2,
+            "common seam, different flight times and shortest yaw");
+        var sky=Host.TransitionPath.SkyRoute(a,"de_cache",2.5,true,null,log);
+        var down=Host.TransitionPath.SkyRoute(b,"de_inferno",2.5,false,null,log);
+        Require(sky.Last().pitch==down[0].pitch&&sky.Last().fov==down[0].fov&&
+            sky.Last().z>sky[0].z&&down.Last().Distance(b)<1e-6,"sky bridge");
+        var stream=new MemoryStream();
+        var writer=new BinaryWriter(stream);
+        writer.Write(0x484d5741);writer.Write(1);writer.Write(3);writer.Write(1);
+        foreach(float coordinate in new float[]{0,-10,0,0,50,0,0,10,200})writer.Write(coordinate);
+        foreach(int index in new[]{0,1,2})writer.Write(index);
+        writer.Flush();stream.Position=0;
+        var mesh=new Host.TransitionMesh(stream,stream.Length);
+        Require(mesh.FirstHit(new[]{a,b})==1&&mesh.FirstHit(sky)<0,"detect wall between samples");
+        Require(!mesh.Clear(a,b,4)&&mesh.Clear(a,sky.Last(),4),"indexed visibility checks");
+        TestInterior(a,b,mesh,log);
+        var first=new Host.Lens{x=-100,y=180,z=70};
+        var last=new Host.Lens{x=100,y=180,z=70};
+        var via=new[]{first,last};
+        Require(Host.TransitionPresets.Order(a,b,via)[0]==first&&Host.TransitionPresets.Order(b,a,via)[0]==last&&via[0]==first,
+            "swap preset orientation without modifying the preset");
+        var empty=new Host.TransitionNav(new Host.TransitionNav.Area[0]);
+        try{
+            Host.TransitionPresets.Resolve("de_cache","de_inferno/banana",empty);
+            throw new Exception("accepted a preset for a different map");
+        }catch(InvalidDataException){}
+        try{
+            Host.TransitionPresets.Resolve("de_inferno","de_inferno/banana",empty);
+            throw new Exception("accepted absent NAV anchors");
+        }catch(IOException){}
+        log.Clear();
+        var fixedPath=Host.TransitionPath.Bridge(a,b,"de_mirage",1.25,2.5,mesh,mesh,log);
+        Require(log.Count>1&&mesh.FirstHit(fixedPath[0].Concat(fixedPath[1]).ToArray())<0,"avoid collision");
+        var take=new Host.TransitionTake{Rate=64,Fps=60,Start=1000,Handoff=1160,End=1300,
+            Sample=1160,Limit=4096,Flight=@"E:\test\in.xml",Camera=@"E:\test\eye.xml"};
+        string schedule=parser.Serialize(take.Schedule(5,@"E:\test"));
+        Require(schedule.Contains("mirv_campath edit start")&&schedule.Contains("mirv_campath hold 1")&&
+            schedule.Contains("\"tick\":1152,\"cmd\":\"spec_player 5\"")&&
+            schedule.Contains("\"tick\":1160,\"cmd\":\"mirv_campath enabled 0\""),"settle POV under path");
+        Require(!schedule.Contains("mirv_viewmodel"),"direct entry leaves weapon unmodified");
+        TestEntry(take,a,b,log);
+        TestTransitionFeed();
+        take.Probe=true;take.Outgoing=true;take.Sample=1159;
+        string probe=parser.Serialize(take.Schedule(5,@"E:\test"));
+        Require(probe.Contains("\"tick\":1159,\"cmd\":\"mirv_campath add\"")&&
+            !probe.Contains("mirv_streams record start"),"sample before death without recording");
+        Require(Host.TransitionExport.Frames(524,64,60)==491&&
+            Host.TransitionExport.Filters(540,491,60,12).Contains("trim=end_frame=1031")&&
+            !Host.TransitionExport.Filters(450,450,60,0).Contains("xfade"),"frame rounding and cut mode");
+        var overlap=Host.TransitionPath.Bridge(a,b,"de_cache",2.5,2.5,null,null,log,1,.5);
+        for(int i=0;i<=72;i++){
+            var p=overlap[0][96+i];var q=overlap[1][i];
+            Require(p.Distance(q)<1e-6&&Math.Abs(p.yaw-q.yaw)<1e-6&&Math.Abs(p.fov-q.fov)<1e-6,
+                "handle curves must match throughout the overlap");
+        }
+        var edits=EditFixture();
+        edits[0].Align(603,607.001,613.517);
+        edits[1].Align(541,1600.46985,1600.40625);
+        Require(edits[0].CutFrame==540&&edits[0].Handle==60&&edits[1].CutFrame==60&&
+            edits[1].InFrame==4&&edits[1].Handle==60,"align using HLAE frame time");
+        Require(Host.TransitionEdit.Code(edits[0].CutFrame-edits[1].CutFrame,60)=="00:00:08:00","NLE placement");
+        var capped=new Host.TransitionEdit(new Host.TransitionTake{Outgoing=false,Rate=64,Fps=60,Start=1000,Handoff=1160,End=1400},
+            987,1500,2.5,1);
+        capped.Align(387,null,null);
+        Require(capped.Take.Start==987&&capped.Handle==12&&!capped.Measured,"round boundary and CAM fallback");
+        Console.WriteLine("Transition paths, mesh collision, observer handoff and FFmpeg timing passed");
+    }
+    static void TestInterior(Host.Lens a,Host.Lens b,Host.TransitionMesh mesh,System.Collections.Generic.List<object> log){
+        var left=new Host.TransitionNav.Area{Id=1,Point=new Host.Lens{x=-100,y=180,z=70}};
+        var right=new Host.TransitionNav.Area{Id=2,Point=new Host.Lens{x=100,y=180,z=70}};
+        var nav=new Host.TransitionNav(new[]{left,right});
+        try{
+            nav.Find(a,b,(p,q,pad)=>p.Distance(q)<200);
+            throw new Exception("disconnected graph must not climb to a sky route");
+        }catch(IOException){}
+        left.Neighbors.Add(2);
+        Require(nav.Find(a,b,(p,q,pad)=>p.Distance(q)<=200).Count==4,"connected navigation areas");
+        var path=Host.TransitionPath.Interior(a,b,nav,mesh,mesh,2.5,2.5,1,.5,null,0,log);
+        Require(path[0][0].Distance(a)<1e-6&&path[1].Last().Distance(b)<1e-6&&
+            path[0].Concat(path[1]).All(p=>p.z<=75)&&mesh.FirstHit(path[0])<0&&mesh.FirstHit(path[1])<0,
+            "indoor path goes around the wall at eye level");
+        for(int i=0;i<=72;i++)Require(path[0][96+i].Distance(path[1][i])<1e-6&&
+            Math.Abs(path[0][96+i].yaw-path[1][i].yaw)<1e-6,"interior handle alignment");
+        // The turn must not jump when the aim crosses +/-180 degrees. Use
+        // consecutive deltas so constant-speed panning is not penalized.
+        var samples=path[0].Take(120).Concat(path[1].Skip(24)).ToArray();
+        var turns=samples.Zip(samples.Skip(1),(p,q)=>Math.IEEERemainder(q.yaw-p.yaw,360)).ToArray();
+        double change=turns.Zip(turns.Skip(1),(u,v)=>Math.Abs(u-v)).Max();
+        Require(change<.75,"interior aim changes continuously through corners: "+change);
+        double acceleration=0;
+        for(int i=1;i<samples.Length-1;i++){
+            var p=samples[i-1];var q=samples[i+1];
+            var mid=new Host.Lens{x=(p.x+q.x)/2,y=(p.y+q.y)/2,z=(p.z+q.z)/2};
+            acceleration=Math.Max(acceleration,2*mid.Distance(samples[i]));
+        }
+        Require(acceleration<.35,"smooth position across navigation nodes: "+acceleration);
+        Require(samples.Length==241&&samples.First().yaw==a.yaw&&samples.Last().yaw==b.yaw&&
+            samples.First().fov==a.fov&&samples.Last().fov==b.fov,"preserve interior flight time and endpoint poses");
+    }
+    static void TestEntry(Host.TransitionTake take,Host.Lens a,Host.Lens b,System.Collections.Generic.List<object> log){
+        take.PrepareEntry(900,1288);
+        string actions=parser.Serialize(take.Schedule(5,@"E:\test"));
+        Require(take.RaiseTicks==19&&actions.Contains("\"tick\":1152,\"cmd\":\"mirv_viewmodel set * * -19 * *\"")&&
+            actions.Contains("\"tick\":1179,\"cmd\":\"mirv_viewmodel set * * -1.5 * *\"")&&
+            actions.Contains("mirv_viewmodel enabled 0"),"smooth weapon lift starts hidden and ends before the first shot");
+        take.Probe=true;
+        string probe=parser.Serialize(take.Schedule(5,@"E:\test"));
+        Require(take.EyeStep==4&&probe.Contains("\"tick\":1120,\"cmd\":\"mirv_campath add\"")&&
+            probe.IndexOf("track.xml")<probe.IndexOf("eye.xml")&&probe.Contains("\"tick\":1160,\"cmd\":\"mirv_campath clear\"")&&
+            !probe.Contains("mirv_viewmodel"),"sample approach without changing the handoff camera");
+        take.PrepareEntry(900,1172);
+        Require(take.RaiseTicks==10,"shorten lift to protect early fire");
+        take.PrepareEntry(1148,1162);
+        Require(take.EyeStep==0&&take.RaiseTicks==0,"insufficient room for motion");
+        var track=Enumerable.Range(0,11).Select(i=>new Host.Lens{x=b.x+i*8,y=b.y,z=b.z,
+            yaw=i<5?-179:179,fov=b.fov,pitch=b.pitch}).ToArray();
+        Func<double,Host.Lens> entry=s=>Host.TransitionPath.Shoulder(track,1.0/16,s,14,86);
+        Require(entry(.5).x>track[8].x+65&&entry(.5).z>b.z&&Math.Abs(entry(.28).yaw)>160&&
+            entry(.3).fov>b.fov&&entry(0).Distance(b)<1e-6,"follow a moving shoulder, cross yaw wrap and settle at the eye");
+        var paths=Host.TransitionPath.Bridge(a,b,"de_cache",2.5,2.5,null,null,log,2.5,1,entry);
+        for(int i=0;i<paths[1].Length;i++)
+            Require(paths[0][72+i].Distance(paths[1][i])<1e-6,"shared camera through extended shoulder overlap");
+        var sky=Host.TransitionPath.SkyRoute(b,"de_cache",2.5,false,null,log,entry);
+        Require(sky.Last().Distance(b)<1e-6&&paths[1].Last().Distance(b)<1e-6,"land at measured eye on both routes");
+        var opposite=new Host.Lens{x=-100,y=10,z=60,yaw=3,fov=90};
+        var turn=Host.TransitionPath.Bridge(opposite,b,"de_cache",1,1,null,null,log,0,0,entry)[1];
+        Require(turn.Zip(turn.Skip(1),(p,q)=>Math.Abs(p.yaw-q.yaw)).Max()<5,"avoid reversing yaw as player turns");
+        string file=Path.GetTempFileName();
+        try{
+            var points=track.Skip(1).Reverse().ToArray();
+            Host.TransitionPath.Save(file,.5625,points);
+            var read=Host.Lens.ReadPoints(file,Host.TransitionTake.EyeCount);
+            Require(read.Length==10&&read[0].Distance(track[10])<1e-6&&read[9].Distance(track[1])<1e-6,
+                "read ordered HLAE eye track");
+        }finally{File.Delete(file);}
+    }
+    static Row Layout(){
+        return new Row{{"hudRadar","square"},{"hudScore","numbers"},{"hudCenter","demo"},
+            {"hudChat",true},{"hudFeed",false},{"hudWeapons",true},{"hudEnd",false},{"hudScoreboard",false},
+            {"hudMvp",false},{"radioGrenade",false},{"radioBomb",true},{"radioWin",true}};
+    }
+    static void TestPresentationAndHistory(){
+        var layout=Layout();
+        Func<string> commands=()=>System.Text.Encoding.ASCII.GetString(new Host.CapturePresentation(layout).Radio);
+        string cfg=commands();
+        Require(cfg.StartsWith("mirv_cvar_unhide_all\n")&&cfg.Contains("snd_remove_soundevent sas.ct_smoke01")&&
+            cfg.Contains("professional.t_molotov11")&&!cfg.Contains("BombPlanted")&&!cfg.Contains("CTWin"),"grenade-only events");
+        layout["radioGrenade"]=true;layout["radioBomb"]=false;
+        cfg=commands();
+        Require(cfg.Contains("Event.BombDefused_Legacy3")&&cfg.Contains("sas.defusingbomb01")&&
+            !cfg.Contains("sas.ct_smoke01")&&!cfg.Contains("CTWin"),"bomb-only events");
+        layout["radioBomb"]=true;layout["radioWin"]=false;
+        cfg=commands();
+        Require(cfg.Contains("Announcer.TWin.CS2_Classic")&&cfg.Contains("Event.CTWin")&&!cfg.Contains("Bomb"),"win-only events");
+        layout["radioWin"]=true;
+        Require(new Host.CapturePresentation(layout).Radio==null,"no voice overrides");
+        var dir=Directory.CreateDirectory(Path.Combine(Path.GetTempPath(),"reco-history-"+Guid.NewGuid().ToString("N"))).FullName;
+        try{
+            string file=Path.Combine(dir,"take.mp4"),other=Path.Combine(dir,"renamed.mp4");
+            var data=new Row{{"checksum","aaa"},{"mapName","de_mirage"}};
+            var a=new Host.RecordedSource(data,"abc","a.dem","A","123",new[]{1,3});
+            var b=new Host.RecordedSource(data,"def","b.dem","B","456",new[]{5});
+            File.WriteAllText(file,"video-one");
+            Host.RecordingHistory.Create(file,dir,"flight",true,a,b).Save(dir);
+            File.Delete(file);
+            var lost=Host.RecordingHistory.Read(dir).Single();
+            Require(!lost.Resolve(dir)&&lost.sources.Length==2&&lost.sources[0].Matches("abc")&&
+                lost.sources[1].Matches("def")&&lost.sources[0].rounds.SequenceEqual(new[]{1,3}),"preserve both links");
+            File.WriteAllText(file,"video-two");
+            Require(!lost.Resolve(dir,true),"same length replacement rejected");
+            File.WriteAllText(other,"video-one");
+            Require(lost.Resolve(dir)&&lost.path==other,"find renamed video");
+            var found=Host.RecordingHistory.Read(dir).Single();
+            Require(found.path==other&&found.Resolve(dir,true),"relinked path survives restart");
+            found.detached=true;found.Save(dir);
+            Require(!Host.RecordingHistory.Read(dir).Single().Resolve(dir),"manual unlink persists");
+        }finally{Directory.Delete(dir,true);}
+        Console.WriteLine("Radio groups, SHA-256 history, missing files and transition relinking passed");
+    }
+    static void TestTransitionFeed(){
+        Require(Host.ContinueTransitionFeed("same","same",7,7,"A","A")&&
+            !Host.ContinueTransitionFeed("same","other",7,7,"A","A")&&
+            !Host.ContinueTransitionFeed("same","same",7,8,"A","A")&&
+            !Host.ContinueTransitionFeed("same","same",7,7,"A","B"),"feed continuity requires match, round and player");
+        var t=new Host.TransitionTake{Start=1000,Handoff=1160,End=1300,Rate=64,Fps=240,Limit=5000,
+            Id="76561198142458333",Flight=@"E:\test\in.xml",CarryFeed=true,HistoryTick=350};
+        var o=t.Recording;
+        o.Pov="native";o.Hud="center";o.Highlight=false;o.Lifetime=28;
+        o.Commands.Add("cl_crosshairsize 2.5");
+        string next=parser.Serialize(t.Schedule(2,@"E:\test"));
+        Require(next.Contains("demo_gototick 285")&&next.Contains("mirv_deathmsg lifetime 28")&&
+            next.Contains("attackerMatch=x"+t.Id+" attackerIsLocal=0 block=0")&&
+            next.Contains("mirv_streams record fps 240")&&next.Contains("HudSpecplayer__Avatar")&&
+            next.Contains("\"tick\":1000,\"cmd\":\"cl_drawhud 0\"")&&
+            next.Contains("\"tick\":974,\"cmd\":\"mirv_panorama panelStyle panelId=HudWinPanel opacity=0\"")&&
+            next.Contains("\"tick\":1160,\"cmd\":\"mirv_panorama panelStyle panelId=HudWinPanel opacity=1\"")&&
+            !next.Contains("r_drawpanorama")&&
+            next.Contains("\"tick\":1160,\"cmd\":\"cl_crosshairsize 2.5\"")&&
+            !next.Contains("\"tick\":1160,\"cmd\":\"mirv_deathmsg clear\""),"retain native feed while flight HUD hidden");
+        var layout=Layout();
+        layout["musicVolumes"]=new Row{{"snd_musicvolume",0.25m},{"snd_mvp_volume",0}};
+        layout["grenadeTrail"]=3.5m;
+        o.XRay=true;
+        o.Presentation=new Host.CapturePresentation(layout);
+        string customized=parser.Serialize(t.Schedule(2,@"E:\test"));
+        Require(customized.Contains("exec reco-radio-")&&!customized.Contains("HudWinPanel opacity=1")&&
+            customized.Contains("\"tick\":1160,\"cmd\":\"mirv_panorama panelStyle panelId=HudDeathNotice opacity=0\"")&&
+            !customized.Contains("HudSpecplayer__Avatar"),"respect custom HUD when B takes over");
+        Require(customized.Contains("\"tick\":1000,\"cmd\":\"sv_grenade_trajectory_time_spectator 0\"")&&
+            customized.Contains("\"tick\":1000,\"cmd\":\"cl_drawhud_force_radar -1\"")&&
+            customized.Contains("\"tick\":1153,\"cmd\":\"spec_show_xray 0\"")&&
+            customized.Contains("\"tick\":1160,\"cmd\":\"sv_grenade_trajectory_time_spectator 3.5\"")&&
+            customized.Contains("\"tick\":1160,\"cmd\":\"snd_musicvolume 0.25\"")&&
+            customized.Contains("\"tick\":1161,\"cmd\":\"spec_show_xray 1\""),"hide in flight and restore after spec_player");
+        t.Outgoing=true;
+        string outgoing=parser.Serialize(t.Schedule(2,@"E:\test"));
+        Require(outgoing.Contains("\"tick\":1000,\"cmd\":\"spec_show_xray 1\"")&&
+            outgoing.Contains("\"tick\":1160,\"cmd\":\"spec_show_xray 0\"")&&
+            outgoing.Contains("\"tick\":1161,\"cmd\":\"sv_grenade_trajectory_time_spectator 0\""),"suppress outgoing trails at handoff");
+        o.XRay=false;
+        layout["grenadeTrail"]=0;
+        foreach(bool side in new[]{true,false}){
+            t.Outgoing=side;
+            string disabled=parser.Serialize(t.Schedule(2,@"E:\test"));
+            Require(!disabled.Contains("spec_show_xray 1")&&!disabled.Contains("sv_grenade_trajectory_time_spectator 3")&&
+                disabled.Contains("sv_grenade_trajectory_prac_pipreview 0")&&disabled.Contains("cl_drawhud_force_teamid_overhead -1"),
+                "disabled observer overlays must stay off on both sides");
+        }
+        o.Presentation=null;
+        t.CarryFeed=false;t.HistoryTick=0;o.OnlyPlayer=false;o.Audio=false;o.Pov="spectator";o.Hud="hidden";
+        string clean=parser.Serialize(t.Schedule(2,@"E:\test"));
+        Require(clean.Contains("\"tick\":1160,\"cmd\":\"mirv_deathmsg clear\"")&&
+            clean.Contains("\"tick\":1160,\"cmd\":\"mirv_deathmsg filter clear\"")&&
+            !clean.Contains("attackerMatch")&&!clean.Contains("HudSpecplayer")&&
+            clean.Contains("mirv_streams record startMovieWav 0"),"clean handoff and no audio");
+        t.Outgoing=true;o.OnlyPlayer=true;
+        string prev=parser.Serialize(t.Schedule(2,@"E:\test"));
+        Require(prev.Contains("\"tick\":1000,\"cmd\":\"cl_drawhud 1\"")&&
+            prev.Contains("\"tick\":1134,\"cmd\":\"mirv_panorama panelStyle panelId=HudWinPanel opacity=0\"")&&
+            !prev.Contains("HudWinPanel opacity=1")&&!prev.Contains("r_drawpanorama")&&
+            prev.Contains("\"tick\":1160,\"cmd\":\"cl_drawhud 0\"")&&prev.Contains("attackerMatch=x"+t.Id),"show A kills up to flight");
+    }
+    static Host.TransitionEdit[] EditFixture(){
+        var a=new Host.TransitionTake{Rate=64,Fps=60,Width=320,Height=180,Outgoing=true,Start=37058,Handoff=37474,End=37634};
+        var b=new Host.TransitionTake{Rate=64,Fps=60,Width=320,Height=180,Start=100640,Handoff=100800,End=101146};
+        return new[]{new Host.TransitionEdit(a,32782,37826,2.5,1),new Host.TransitionEdit(b,97184,102378,2.5,1)};
+    }
+    static void TestPresets(string build){
+        foreach(var group in Host.TransitionPresets.Routes.Keys.GroupBy(key=>key.Split('/')[0])){
+            var nav=Host.TransitionNav.Open(build,group.Key);
+            var mesh=Host.TransitionMesh.Open(build,group.Key);
+            foreach(string key in group){
+                var via=Host.TransitionPresets.Resolve(group.Key,key,nav);
+                var a=via.First();var b=via.Last();
+                if(key=="de_inferno/banana"){
+                    a=new Host.Lens{x=709,y=2478,z=200};
+                    b=new Host.Lens{x=-22,y=891,z=143};
+                }
+                foreach(bool reverse in new[]{false,true}){
+                    var from=reverse?b:a;var to=reverse?a:b;
+                    var stops=Host.TransitionPresets.Order(from,to,via);
+                    var log=new System.Collections.Generic.List<object>();
+                    var path=Host.TransitionPath.Interior(from,to,nav,mesh,mesh,2.5,2.5,1,1,null,0,log,stops);
+                    var points=path[0].Take(120).Concat(path[1].Skip(48)).ToArray();
+                    Require(mesh.FirstHit(points)<0&&points[0].Distance(from)<.01&&points.Last().Distance(to)<.01,
+                        key+" preset must clear geometry and reach the target");
+                    int at=0;
+                    foreach(var stop in stops){
+                        at=Array.FindIndex(points,at,p=>p.Distance(stop)<96);
+                        Require(at>=0,key+" must pass through all waypoints in order");
+                    }
+                    for(int i=0;i<=96;i++)Require(path[0][72+i].Distance(path[1][i])<1e-5,key+" overlap");
+                    Console.WriteLine(key+" "+(reverse?"reverse":"forward")+" "+parser.Serialize(log.Last()));
+                }
+            }
+        }
+    }
+    static void TestEditExport(){
+        string dir=Directory.CreateDirectory(Path.Combine(Path.GetTempPath(),"reco-edit-"+Guid.NewGuid().ToString("N"))).FullName;
+        var encoder=Host.RecordingFfmpeg();
+        var edits=EditFixture();
+        var files=new string[2];
+        try{
+            for(int i=0;i<2;i++){
+                var edit=edits[i];var t=edit.Take;string k=i==0?"A":"B";
+                files[i]=Path.Combine(dir,k+".mp4");
+                Host.RoundCapture.RunTool(encoder,dir,"-v error -f lavfi -i testsrc2=size=320x180:rate=60 -f lavfi -i sine=frequency="+
+                    (i==0?400:800)+":sample_rate=48000 -t "+(i==0?"10.05":"9.016667")+" -c:v libx264 -preset ultrafast -c:a aac "+k+".mp4");
+                File.WriteAllText(Path.Combine(dir,k+".cam"),"cam\n2\nchannels\ndata\n"+(i==0?"607.001":"1600.46985")+" 0 0 0 0 0 0 90");
+                File.WriteAllText(Path.Combine(dir,k+"-verification.json"),parser.Serialize(new {start=i==0?613.517:1600.40625}));
+                edit.Publish(encoder,dir,files[i]);
+            }
+            Host.TransitionEdit.WriteGuide(dir,edits[0],edits[1]);
+            Host.TransitionExport.Join(encoder,dir,files,edits[0].Take,edits[1].Take,false,true,edits);
+            Require(edits[0].Count==600&&edits[1].Count==537,"published handle lengths");
+            // Reuse the 60 fps sources at two different delivery rates.
+            string muted=Directory.CreateDirectory(Path.Combine(dir,"muted")).FullName;
+            var fast=EditFixture();
+            for(int i=0;i<2;i++){
+                var t=fast[i].Take;
+                t.Fps=240;t.Recording.Speed=4;t.Recording.Audio=false;t.Recording.Format="mkv";
+                string file=Path.Combine(muted,i==0?"A.mkv":"B.mkv");
+                Host.RoundCapture.RunTool(encoder,muted,"-v error -i "+Host.DirectCapture.Arg(files[i])+
+                    " -an -c:v copy "+Host.DirectCapture.Arg(file));
+                fast[i].Publish(encoder,muted,file);
+            }
+            Host.TransitionExport.Join(encoder,muted,files,fast[0].Take,fast[1].Take,false,true,fast);
+            string slow=Directory.CreateDirectory(Path.Combine(dir,"slow")).FullName;
+            foreach(var edit in edits){
+                var t=edit.Take;
+                t.Fps=30;t.Recording.Speed=.5;t.Recording.Format="mov";
+                t.Recording.Codec="prores";t.Recording.Options="-profile:v 2 -pix_fmt yuv422p10le";
+            }
+            Host.TransitionExport.Join(encoder,slow,files,edits[0].Take,edits[1].Take,true,false);
+            Console.WriteLine("240 fps muted MKV and slow-motion ProRes MOV passed");
+            Console.WriteLine("Separate tracks, CAM synchronization and review mix passed");
+        }finally{Directory.Delete(dir,true);}
+    }
     static void TestRecordingRetry(){
         int calls=0;
         var waits=new System.Collections.Generic.List<int>();
@@ -139,6 +464,34 @@ class CheckDemo {
         }finally{Directory.Delete(path,true);}
         Console.WriteLine("Demo folders, round file names and alpha pairs passed");
     }
+    static void TestSteamConfigProtection(){
+        var root=Directory.CreateDirectory(Path.Combine(Path.GetTempPath(),"reco-steam-"+Guid.NewGuid().ToString("N"))).FullName;
+        try{
+            var files=new[]{"cs2_video.txt","cs2_video.txt.bak","cs2_machine_convars.vcfg",
+                "cs2_user_keys_0_slot0.vcfg","cs2_user_convars_0_slot0.vcfg_lastclouded"}.Select(n=>Path.Combine(root,n)).ToArray();
+            foreach(var file in files)File.WriteAllText(file,"original");
+            try{
+                using(new Host.SteamConfigProtection(root)){
+                    foreach(var file in files){
+                        try{File.WriteAllText(file,"capture");throw new Exception("Steam config was writable");}
+                        catch(IOException){}
+                        try{File.Delete(file);throw new Exception("Steam config was deletable");}
+                        catch(IOException){}
+                        Require(File.ReadAllText(file)=="original","read-only Steam settings");
+                    }
+                    File.WriteAllText(Path.Combine(root,"unrelated.cfg"),"ok");
+                    throw new OperationCanceledException();
+                }
+            }catch(OperationCanceledException){}
+            foreach(var file in files)File.WriteAllText(file,"normal game");
+            using(File.Open(files.Last(),FileMode.Open,FileAccess.Write,FileShare.Read)){
+                try{using(new Host.SteamConfigProtection(root))throw new Exception("accepted busy config");}
+                catch(IOException){}
+                File.WriteAllText(files.First(),"no stale lock");
+            }
+        }finally{Directory.Delete(root,true);}
+        Console.WriteLine("Steam config protection, cancellation and busy file tests passed");
+    }
     static void TestDirectCapture(){
         const string id="76561198000000001";
         var cfg=parser.Deserialize<Row>("{\"outputFileName\":\""+id+"\",\"framerate\":60,"+
@@ -154,11 +507,26 @@ class CheckDemo {
             script.Contains("\"tick\":400,\"cmd\":\"mirv_streams record end\"")&&
             script.Contains("\"tick\":432,\"cmd\":\"quit\""),"direct HLAE playback schedule");
         cfg["width"]=1280;cfg["height"]=720;
-        var startup=new Host.CaptureStartup("-console -fullscreen -w 1920 +exec \"my setup.cfg\"",
-            "+worldwide +playdemo other.dem",RecordingSettings.DecodeLaunchCfg("dGVzdA=="));
+        const string defaults="-worldwide -insecure -afxDisableSteamStorage -novid -width 1280 -height 720 -sw ";
+        Require(capture.GameArguments("capture.dem")==defaults+"+playdemo \"capture.dem\"","default game arguments");
+        var old=Host.CaptureStartup.ForRequest(new Row{{"useCsdmLaunch",true},{"launchArgs",""}});
+        Require(old.Region=="-worldwide"&&old.Arguments=="","old client defaults");
+        var steam=new Host.Profile{steam=true,exe=@"D:\Steam Library\cs2.exe",hlaeExe=@"D:\Tools\HLAE.exe"};
+        var direct=new Host.DirectCapture(cfg,steam,"ffmpeg.exe",@"D:\Reco Capture",demo,"windowed",startup:Host.CaptureStartup.ForRequest(null));
+        steam.hlae="2.185.4";
+        Require(direct.LaunchCfgDirectory(@"D:\csgo")==@"D:\csgo\cfg","legacy HLAE CFG lookup");
+        steam.hlae="2.194.0";
+        Require(direct.LaunchCfgDirectory(@"D:\csgo")==@"D:\Reco Capture\recording\game-config\cfg","isolated launch CFG");
+        var loader=direct.LoaderInfo(@"D:\Reco Capture\capture.dem");
+        Require(loader.Arguments.Contains(" -addEnv \"USRLOCALCSGO=D:\\Reco Capture\\recording\\game-config\" ")&&
+            !loader.EnvironmentVariables.ContainsKey("USRLOCALCSGO")&&loader.EnvironmentVariables["CSDM_WS_PORT"]=="65535"&&
+            loader.Arguments.EndsWith(" -cmdLine "+Host.DirectCapture.Arg(defaults+"+playdemo \"D:\\Reco Capture\\capture.dem\"")),
+            "isolated config and cloud flag passed to CS2 through HLAE");
+        var startup=new Host.CaptureStartup("-console -perfectworld -fullscreen -w 1920 -insecure -afxDisableSteamStorage +exec \"my setup.cfg\"",
+            "+worldwide -WORLDWIDE -secure -insecure +playdemo other.dem",RecordingSettings.DecodeLaunchCfg("dGVzdA=="));
         var custom=new Host.DirectCapture(cfg,new Host.Profile(),"ffmpeg.exe",@"D:\Test",demo,"windowed",startup:startup);
-        Require(custom.GameArguments("capture.dem")=="-insecure -novid -width 1280 -height 720 -sw "+
-            "-console +exec \"my setup.cfg\" +worldwide +exec "+startup.CfgFile+" +playdemo \"capture.dem\""&&
+        Require(custom.GameArguments("capture.dem")==defaults+
+            "-console +exec \"my setup.cfg\" +exec "+startup.CfgFile+" +playdemo \"capture.dem\""&&
             System.Text.Encoding.UTF8.GetString(startup.Cfg)=="test","capture launch parameters and CFG");
         cfg["studioPov"]="native";
         cfg["studioNativeInfo"]=true;
@@ -169,8 +537,39 @@ class CheckDemo {
             script.Contains("\"tick\":200,\"cmd\":\"spec_player 5\"")&&
             script.Contains("cl_hud_color 0")&&script.Contains("panelId=HudRadar opacity=0")&&
             !script.Contains("HudSpecplayer__Avatar")&&script.Contains("cl_draw_only_deathnotices 0"),"native POV schedule");
+        var presentation=Layout();
+        presentation["musicVolumes"]=new Row{{"snd_roundend_volume_casual",.09m},{"volume",.16m}};
+        cfg["studioPresentation"]=presentation;
+        var withCfg=new Host.DirectCapture(cfg,new Host.Profile(),"ffmpeg.exe",@"D:\Test",demo,"windowed",startup:startup);
+        string args=withCfg.GameArguments("capture.dem");
+        Require(args.Contains("+exec "+startup.CfgFile+" +spec_show_xray 0 +sv_grenade_trajectory_time_spectator 0")&&
+            args.Contains("+sv_grenade_trajectory_prac_pipreview 0 +playdemo"),"suppress CFG overlays before demo loading");
+        string customHud=parser.Serialize(new Host.DirectCapture(cfg,new Host.Profile(),"ffmpeg.exe",@"D:\Test",demo,"windowed").Schedule());
+        Require(customHud.Contains("\"tick\":200,\"cmd\":\"snd_roundend_volume_casual 0.09\"")&&
+            customHud.Contains("\"tick\":200,\"cmd\":\"volume 0.16\"")&&
+            customHud.Contains("\"tick\":200,\"cmd\":\"sv_grenade_trajectory_time_spectator 0\""),"apply music and observer settings on capture start");
+        Require(customHud.Contains("exec reco-radio-")&&customHud.Contains("mirv_endofmatch 0")&&
+            customHud.Contains("Scoreboard opacity=0")&&customHud.Contains("HudWinPanel opacity=0")&&
+            customHud.Contains("HudChat opacity=1")&&customHud.Contains("HudWeaponSelection opacity=1")&&
+            customHud.Contains("cl_radar_square_when_spectating 1")&&customHud.Contains("cl_teamcounter_playercount_instead_of_avatars 1")&&
+            !customHud.Contains("HudSpecplayer__Avatar"),"custom native presentation schedule");
+        cfg.Remove("studioPresentation");
         cfg["studioNativeInfo"]=false;
-        Require(parser.Serialize(native.Schedule()).Contains("HudSpecplayer__Avatar opacity=0"),"native panel toggle");
+        var nativeSequence=(Row)((IList)cfg["sequences"])[0];
+        nativeSequence["deathNoticesDuration"]=3000;
+        var filter=new Row{{"steamId",id},{"showKill",true},{"highlightKill",true}};
+        nativeSequence["playersOptions"]=new[]{filter};
+        script=parser.Serialize(native.Schedule());
+        Require(script.Contains("panelCssClass=HudSpecplayerParentContainer visibility=collapse")&&
+            script.Contains("panelCssClass=HudSpecplayer__Avatar opacity=0")&&
+            script.Contains("panelCssClass=hud-HA__stroke visibility=visible")&&
+            script.Contains("cl_spec_show_bindings 0")&&!script.Contains("HudHealthAmmoCenter"),"POV status without observer banner");
+        Require(script.Contains("mirv_deathmsg lifetime 3000")&&script.Contains("mirv_deathmsg lifetimeMod 1")&&
+            script.Contains("mirv_deathmsg filter add block=1")&&
+            script.Contains("attackerMatch=x"+id+" attackerIsLocal=1 block=0"),"native filtered feed");
+        filter["highlightKill"]=false;
+        Require(parser.Serialize(native.Schedule()).Contains("attackerMatch=x"+id+" attackerIsLocal=0 block=0"),"allow unhighlighted kills");
+        nativeSequence["playersOptions"]=new Row[0];
         cfg["studioPov"]="fixed";
         var supported=new Host.Profile{povFixed=true,povMod=true};
         var fixedPov=new Host.DirectCapture(cfg,supported,"ffmpeg.exe",@"D:\Test",demo,"windowed");
@@ -350,6 +749,12 @@ class CheckDemo {
         }
         if(args.Length==1&&args[0]=="--test-exit"){System.Threading.Thread.Sleep(450);return 7;}
         if(args.Length==1&&args[0]=="--ffmpeg"){Console.WriteLine(Host.RecordingFfmpeg());return 0;}
+        if(args.Length==1&&args[0]=="--test-edit-export"){
+            try{TestEditExport();return 0;}catch(Exception ex){Console.Error.WriteLine(ex);return 1;}
+        }
+        if(args.Length==2&&args[0]=="--test-presets"){
+            try{TestPresets(args[1]);return 0;}catch(Exception ex){Console.Error.WriteLine(ex);return 1;}
+        }
         if(args.Length==2&&args[0]=="--motion"){
             string file=Path.GetFullPath(args[1]);
             try{Host.RoundCapture.CheckMotion(Host.RecordingFfmpeg(),Path.GetDirectoryName(file),Path.GetFileName(file),3);}
@@ -360,6 +765,9 @@ class CheckDemo {
         try{
             TestSwitch();
             TestDirectCapture();
+            TestTransitions();
+            TestPresentationAndHistory();
+            TestSteamConfigProtection();
             TestAttachedProcess();
             TestOutputPublication();
             TestRecordingRetry();

@@ -7,26 +7,33 @@ using System.Web.Script.Serialization;
 
 static class RecordingSettings {
     const int MaxLaunchCfgBytes=65536;
+    internal const string DefaultLaunchArgs="-worldwide -insecure";
     static readonly JavaScriptSerializer Json = new JavaScriptSerializer();
     static readonly string[] Fields = {
         "framerate", "tickrate", "resolution", "beforeSeconds", "afterSeconds",
         "recordAudio", "playerVoicesEnabled", "showXRay", "showAssists", "showOnlyDeathNotices", "concatenateSequences", "roundKillFeed",
         "showPlayerInfo", "showPlayerSteamId", "autoVersion", "playerInfoPosition", "speed",
-        "feedRedBorder", "feedComposite", "feedKeepAlpha", "stripPlatformTags", "captureCrf", "finalCrf", "capturePreset", "chroma",
+        "feedRedBorder", "feedDuration", "stripPlatformTags", "captureCrf", "finalCrf", "capturePreset", "chroma",
         "crosshairMode", "crosshairSize", "crosshairThickness", "crosshairGap", "crosshairColor",
         "crosshairAlpha", "crosshairDot", "crosshairOutline", "crosshairCfg",
         "gameDisplay", "videoFormat", "encodingPreset", "previewFolder", "recordingFolder",
+        "musicVolumes","grenadeTrail",
+        "hudRadar","hudScore","hudCenter","hudChat","hudFeed","hudWeapons","hudScoreboard","hudEnd","hudMvp","radioGrenade","radioBomb","radioWin",
         "povMode","povHud","povStopAtDeath","useCsdmLaunch","launchArgs","launchCfg","launchCfgName"
     };
     static readonly Dictionary<string,object> CaptureDefaults=new Dictionary<string,object>{
-        {"feedRedBorder",true},{"feedComposite",true},{"feedKeepAlpha",false},{"stripPlatformTags",true},{"captureCrf",4},{"finalCrf",8},
+        {"feedRedBorder",true},{"feedDuration",3000},{"stripPlatformTags",true},{"captureCrf",4},{"finalCrf",8},
         {"capturePreset","superfast"},{"chroma","420"},{"crosshairMode","purple"},{"crosshairSize",3.5m},
         {"crosshairThickness",1},{"crosshairGap",-0.5m},{"crosshairColor","#00ff00"},{"crosshairAlpha",255},
         {"crosshairDot",false},{"crosshairOutline",false},{"crosshairCfg",""},
         {"gameDisplay","windowed"},{"videoFormat","auto"},{"encodingPreset","c1"},
         {"previewFolder",""},{"recordingFolder",""},
+        {"hudRadar","off"},{"hudScore","off"},{"hudCenter","pov"},
+        {"hudChat",false},{"hudFeed",true},{"hudWeapons",false},
+        {"hudScoreboard",false},{"hudEnd",false},{"hudMvp",false},
+        {"radioGrenade",true},{"radioBomb",true},{"radioWin",true},
         {"povMode","auto"},{"povHud","center"},{"povStopAtDeath",true},
-        {"useCsdmLaunch",true},{"launchArgs",""},{"launchCfg",""},{"launchCfgName",""}
+        {"useCsdmLaunch",false},{"launchArgs",DefaultLaunchArgs},{"launchCfg",""},{"launchCfgName",""}
     };
     static readonly string[] Resolutions = {
         "1280x720", "1920x1080", "2560x1440", "3840x2160", "1280x960", "1440x1080"
@@ -48,6 +55,8 @@ static class RecordingSettings {
         if(!data.ContainsKey("favoritePlayers")) data.Add("favoritePlayers",new Dictionary<string,object>());
         if(!data.ContainsKey("roundKillFeed")) data.Add("roundKillFeed",true);
         if(!data.ContainsKey("autoVersion")) data.Add("autoVersion",true);
+        if(!data.ContainsKey("musicVolumes"))data.Add("musicVolumes",new Dictionary<string,object>());
+        if(!data.ContainsKey("grenadeTrail"))data.Add("grenadeTrail",0);
         if(!data.ContainsKey("speed")) data.Add("speed","1");
         if(Array.IndexOf(new[]{"0.25","0.5","1","2","4"},data["speed"] as string)<0)
             throw new InvalidDataException("成片倍速无效");
@@ -56,12 +65,11 @@ static class RecordingSettings {
         if(!data.ContainsKey("playerInfoPosition")) data.Add("playerInfoPosition","bottom-left");
         if(Array.IndexOf(new[]{"bottom-left","bottom-right","top-left"},data["playerInfoPosition"] as string)<0)
             throw new InvalidDataException("玩家信息位置无效");
-        object legacyOutput;
-        if(data.TryGetValue("feedOutput",out legacyOutput)){
-            if(!data.ContainsKey("feedComposite"))data.Add("feedComposite",!Equals(legacyOutput,"intermediate"));
-            if(!data.ContainsKey("feedKeepAlpha"))data.Add("feedKeepAlpha",Equals(legacyOutput,"intermediate"));
-            data.Remove("feedOutput");
-        }
+        // Older workbenches saved false unconditionally, without a merge switch.
+        if(!data.ContainsKey("feedDuration"))data["concatenateSequences"]=true;
+        data.Remove("feedOutput");
+        data.Remove("feedComposite");
+        data.Remove("feedKeepAlpha");
         if(data.ContainsKey("capturePreset")&&!data.ContainsKey("encodingPreset"))
             data.Add("encodingPreset",MatchesDefaults(data,"capturePreset","captureCrf","chroma")?"c1":"custom");
         object oldCrosshair;
@@ -69,6 +77,8 @@ static class RecordingSettings {
             MatchesDefaults(data,"crosshairSize","crosshairThickness","crosshairGap","crosshairColor",
                 "crosshairAlpha","crosshairDot","crosshairOutline"))
             data["crosshairMode"]="purple";
+        if(!data.ContainsKey("hudCenter")&&Equals(data.ContainsKey("povHud")?data["povHud"]:null,"hidden"))
+            data["hudCenter"]="off";
         foreach(var option in CaptureDefaults)
             if(!data.ContainsKey(option.Key))data.Add(option.Key,option.Value);
         var ids=data["favoriteSteamIds"] as System.Collections.IList;
@@ -99,9 +109,11 @@ static class RecordingSettings {
         foreach(var option in CaptureDefaults)
             if(option.Value is bool&&!(data[option.Key] is bool))throw new InvalidDataException(option.Key);
         Number(data,"captureCrf",0,51,true);
+        Number(data,"feedDuration",1,3600,true);
         if(Array.IndexOf(new[]{"auto","fixed","mod","spectator"},data["povMode"] as string)<0||
             Array.IndexOf(new[]{"center","hidden","full"},data["povHud"] as string)<0)
             throw new InvalidDataException("POV 录制视角无效");
+        ValidatePresentation(data);
         Number(data,"finalCrf",0,51,true);
         Number(data,"crosshairSize",0,20,false);
         Number(data,"crosshairThickness",0,10,false);
@@ -121,12 +133,39 @@ static class RecordingSettings {
             throw new InvalidDataException("录制格式、预设或准星 CFG 无效");
         data["previewFolder"]=OutputFolder(data["previewFolder"]);
         data["recordingFolder"]=OutputFolder(data["recordingFolder"]);
-        LaunchArguments(data["launchArgs"]);
+        string args=LaunchArguments(data["launchArgs"]);
+        if(String.IsNullOrWhiteSpace(args)){
+            // Older installations saved the default as inherit=true with empty arguments.
+            data["useCsdmLaunch"]=false;
+            data["launchArgs"]=DefaultLaunchArgs;
+        }
         var launchCfg=DecodeLaunchCfg(data["launchCfg"]);
         var launchName=data["launchCfgName"] as string;
         if(launchName==null||launchName.Length>255||launchName.IndexOfAny(new[]{'\0','\r','\n'})>=0||
             (launchCfg.Length!=0&&!launchName.EndsWith(".cfg",StringComparison.OrdinalIgnoreCase)))
             throw new InvalidDataException("录制 CFG 文件名无效");
+    }
+    internal static void ValidatePresentation(Dictionary<string,object> data){
+        if(data.ContainsKey("grenadeTrail"))Number(data,"grenadeTrail",0,8,false);
+        if(data.ContainsKey("musicVolumes")){
+            var gains=data["musicVolumes"] as Dictionary<string,object>;
+            if(gains==null||gains.Count>43)throw new InvalidDataException("音乐设置无效");
+            foreach(var entry in gains){
+                if(!System.Text.RegularExpressions.Regex.IsMatch(entry.Key,
+                    @"\A(?:volume|snd_musicvolume|snd_mute_mvp_music_live_players|snd_(?:menumusic|roundstart|roundaction|roundend|mvp|mapobjective|tensecondwarning|deathcamera)_volume(?:_casual|_armsrace|_deathmatch|_rush)?)\z")||
+                    !(entry.Value is decimal||entry.Value is double||entry.Value is int||entry.Value is long))
+                    throw new InvalidDataException("音乐参数无效");
+                decimal gain=Convert.ToDecimal(entry.Value);
+                if(gain<0||gain>1||(entry.Key=="snd_mute_mvp_music_live_players"&&gain!=0&&gain!=1))
+                    throw new InvalidDataException("音乐音量超出范围");
+            }
+        }
+        foreach(var key in new[]{"hudChat","hudFeed","hudWeapons","hudScoreboard","hudEnd","hudMvp","radioGrenade","radioBomb","radioWin"})
+            if(!data.ContainsKey(key)||!(data[key] is bool))throw new InvalidDataException("HUD 或无线电选项无效");
+        if(Array.IndexOf(new[]{"off","round","square"},data["hudRadar"] as string)<0||
+           Array.IndexOf(new[]{"off","numbers","avatars"},data["hudScore"] as string)<0||
+           Array.IndexOf(new[]{"off","pov","demo"},data["hudCenter"] as string)<0)
+            throw new InvalidDataException("HUD 模式无效");
     }
     internal static string LaunchArguments(object value) {
         string args=value as string;

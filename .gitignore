@@ -28,6 +28,7 @@ node_modules/
 .vs/
 .vscode/
 /release/
+/.finesse/
 # Other local checkouts
 /advancedfx/
 /auto-highlights/

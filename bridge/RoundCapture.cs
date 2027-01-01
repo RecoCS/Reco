@@ -26,6 +26,7 @@ partial class Host {
         readonly KillFeed feed;
         readonly bool verifyMotion;
         readonly CaptureNames names;
+        internal void OnPublished(Action<string,int[]> save){if(names!=null)names.Published=save;}
         readonly bool join;
         readonly List<int> chapterRounds=new List<int>();
         readonly int fps;
@@ -68,6 +69,12 @@ partial class Host {
         public void Dispose(){if(feed!=null)feed.Dispose();}
         static void Check(bool ok){
             if(!ok)throw new InvalidDataException("回合与镜头范围不一致，请重新导入 Demo");
+        }
+        internal static void ValidateBadge(string badge){
+            if(String.IsNullOrEmpty(badge))return;
+            if(!badge.StartsWith("setsar=1,drawtext=fontfile='C\\:/Windows/Fonts/msyhbd.ttc':text=")
+              ||badge.IndexOfAny(new[]{' ','"','\r','\n',';','\t'})>=0 ||badge.Length>512)
+                throw new InvalidDataException("玩家信息格式无效");
         }
         static bool ValidEncoderArguments(string options){
             return options!=null&&options.Length<=512&&Regex.IsMatch(options,@"\A[-a-zA-Z0-9_ .,:=/*()]+\z");
@@ -184,16 +191,12 @@ partial class Host {
                 int pos=raw.IndexOf(" -vf setsar=1,drawtext=",StringComparison.Ordinal);
                 if(pos>=0)badge=raw.Substring(pos+5);
             }
-            if(!String.IsNullOrEmpty(badge)){
-                if(!badge.StartsWith("setsar=1,drawtext=fontfile='C\\:/Windows/Fonts/msyhbd.ttc':text=")
-                  ||badge.IndexOfAny(new[]{' ','"','\r','\n',';','\t'})>=0 ||badge.Length>512)
-                    throw new InvalidDataException("玩家信息格式无效");
-            }
+            ValidateBadge(badge);
             string options=Value(encoding,"args") as string;
             if(options==null){
                 options="-preset "+preset+" -crf "+captureCrf+" -pix_fmt yuv"+chroma+"p -bf 0";
                 if(encoding!=null)
-                    options+=" -g 120 -keyint_min 1 -x264-params ref=3:me=hex:subme=3:merange=12:aq-mode=2:aq-strength=0.9:no-fast-pskip=1";
+                    options+=" -g 120 -keyint_min 1";
             }
             if(!ValidEncoderArguments(options))throw new InvalidDataException("录制预设参数无效");
             if(times.Count>0)options+=" -force_key_frames "+String.Join(",",times);

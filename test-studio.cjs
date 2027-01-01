@@ -4,6 +4,28 @@ global.importScripts=(...files)=>files.forEach(run)
 function run(file){vm.runInThisContext(fs.readFileSync("studio/"+file,"utf8"))}
 global.fetch=async file=>new Response(fs.readFileSync("studio/"+file),{headers:{"Content-Type":"application/wasm"}})
 run("worker.js")
+{
+  assert.deepEqual(crosshairCommands(DEFAULTS),crosshairCommands({...DEFAULTS,crosshairMode:"custom"}))
+  for(const encodingPreset of Object.keys(VIDEO_PRESETS)){
+    const {codec,args}=videoCapture({...DEFAULTS,encodingPreset})
+    assert(!args.includes("undefined"))
+    if(codec==="libx264"||codec==="libx265")assert.match(args,/-crf \d+|-qp 0|lossless=1/)
+  }
+  const original={snd_musicvolume:.4}
+  const imported=recordingCfg([
+    'bind "f" "echo hi; spec_show_xray 1; snd_musicvolume 0"; // volume 0',
+    '/* snd_musicvolume 1 */ "VOLUME" "0.16"; snd_mvp_volume .4; snd_mvp_volume 0.0529',
+    'snd_mvp_volume_casual .25; snd_mvp_volume_foo .7; snd_roundend_volume -1; snd_musicvolume 2',
+    'spec_show_xray true; spec_show_xray false; sv_grenade_trajectory_time_spectator 3.5',
+    'mirv_streams record fps 120; cl_teamcounter_playercount_instead_of_avatars 1; cl_crosshairsize 2.5'
+  ].join("\n"),{...DEFAULTS,musicVolumes:original}).values
+  assert.deepEqual(imported.musicVolumes,{snd_musicvolume:.4,volume:.16,snd_mvp_volume:.0529,snd_mvp_volume_casual:.25})
+  const panel=recordingCfg("mirv_panorama panelStyle panelId=HudChat opacity=1; mirv_panorama panelStyle panelId=HudRadar opacity=0",{...DEFAULTS,showOnlyDeathNotices:true})
+  assert.deepEqual(panel.values,{showOnlyDeathNotices:false,hudChat:true,hudRadar:"off"})
+  assert.deepEqual(original,{snd_musicvolume:.4})
+  assert.deepEqual([imported.showXRay,imported.grenadeTrail,imported.framerate,imported.hudScore,imported.crosshairSize],[false,3.5,120,"numbers",2.5])
+  assert.equal(recordingCfg('alias x "spec_show_xray 1; volume 0"; exec more.cfg',DEFAULTS).count,0)
+}
 global.postMessage=data=>{
   assert(!data.error,data.error)
   const {events,limit,header,detected}=data
@@ -31,7 +53,7 @@ global.postMessage=data=>{
     assert(cfg.outputFolderPath.endsWith("\\"+id))
     assert.equal(cfg.sequences.length,new Set(clips.filter(c=>c.id===id).map(c=>c.round)).size)
     assert(cfg.sequences.every(s=>s.playersOptions.length===1&&s.playersOptions[0].steamId===id
-      &&s.playersOptions[0].showKill&&s.playersOptions[0].highlightKill&&s.showOnlyDeathNotices&&!s.showXRay&&!s.showAssists))
+      &&s.playersOptions[0].showKill&&s.playersOptions[0].highlightKill&&s.showOnlyDeathNotices&&!s.showXRay&&s.showAssists))
   }
   assert.equal(matchPlayers(["76561198000000000"],players).size,0)
   assert.deepEqual(playerJobs("D:\\match.dem",clips,new Set(),DEFAULTS),[])
@@ -66,20 +88,28 @@ global.postMessage=data=>{
   assert(job.cfg.sequences.every(s=>s.deathNoticesDuration>1200/64&&s.cfg.includes("mirv_deathmsg clear")&&!/[";\n]/.test(s.playersOptions[0].playerName)))
   assert.deepEqual([job.cfg.width,job.cfg.height,job.cfg.framerate],[3840,2160,300])
   assert.equal(playerJobs("D:\\test.dem",planned,new Set([id]),{...DEFAULTS,roundKillFeed:false})[0].cfg.sequences.length,2)
-  const first=events2[0]
-  first.assister_name="队友"
-  const withAssists=feedEvents(planned[0],events2,DEFAULTS)
-  const withoutAssists=feedEvents(planned[0],events2,{...DEFAULTS,showAssists:false})
-  assert.equal(withAssists[0].assister,"队友")
-  assert.equal(withoutAssists[0].assister,"")
-  Object.assign(first,{attacker_name:" 5E-Player 寒王",user_name:"[B5-Player] 载物",assister_name:"B5player: 妮蔻"})
-  const overlayNames=settings=>{
-    const [job]=playerJobs("test.dem",planned,new Set([id]),settings,null,64,planned,events2)
-    const {attacker,victim,assister}=job.feed.clips[0][0]
-    return [attacker,victim,assister]
+  assert.equal(resolvePov("auto",{hlae:"2.194.0"}),"native")
+  assert.equal(resolvePov("auto",{hlae:"2.193.2"}),"spectator")
+  Object.assign(events2.at(-1),{attacker_name:" 5E-Player 寒王",user_name:"[B5-Player] 载物",user_steamid:"76561198000000002",
+    assister_name:'B5player: 妮蔻";quit',assister_steamid:"76561198000000003"})
+  for(const opts of [DEFAULTS,previewSettings(DEFAULTS),{...DEFAULTS,feedDuration:7,feedRedBorder:false,stripPlatformTags:false}]){
+    const [native]=playerJobs("test.dem",planned,new Set([id]),opts,null,64,planned,events2)
+    assert(!("feed" in native))
+    assert(native.cfg.concatenateSequences)
+    for(const seq of native.cfg.sequences){
+      const [filter]=seq.playersOptions
+      assert(filter.showKill&&filter.steamId===id)
+      assert.equal(filter.highlightKill,opts.feedRedBorder)
+      assert.equal(seq.deathNoticesDuration,opts.feedRedBorder?3000:7)
+      assert(seq.cfg.includes("mirv_deathmsg lifetime "+opts.feedDuration+"\nmirv_deathmsg lifetimeMod 1"))
+      assert(!seq.cfg.includes(";quit"))
+    }
+    const aliases=native.cfg.sequences[0].cfg.split("\n").filter(c=>c.startsWith("mirv_replace_name"))
+    assert.equal(aliases.length,opts.stripPlatformTags?3:0)
+    assert(!native.cfg.sequences[1].cfg.includes("mirv_replace_name"))
   }
-  assert.deepEqual(overlayNames({...DEFAULTS,feedComposite:false,feedKeepAlpha:true}),["寒王","载物","妮蔻"])
-  assert.deepEqual(overlayNames({...DEFAULTS,stripPlatformTags:false}),[first.attacker_name,first.user_name,first.assister_name])
+  assert.throws(()=>config("test.dem",planned,{...DEFAULTS,feedDuration:-1}))
+  assert.equal(cfg.sequences[0].playersOptions.length,0)
   assert.equal(feedPlayerName("5E_Player : 寒王",true),"寒王")
   assert.equal(feedPlayerName("B5 冠军 5E-Player",true),"B5 冠军 5E-Player")
 }

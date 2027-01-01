@@ -113,6 +113,16 @@ partial class Host {
                 AND NULLIF(BTRIM(p.name),'') IS NOT NULL GROUP BY p.steam_id,p.name
                 ORDER BY p.steam_id,COUNT(DISTINCT p.match_checksum) DESC,p.name",json.Serialize(ids)));
         }
+        public void MarkRecorded(string[] keys){
+            if(keys.Length==0)return;
+            foreach(var unused in Query("BEGIN")){}
+            foreach(var unused in Query(@"INSERT INTO public.tags(name,color) VALUES ('已录制','#7ea387')
+                ON CONFLICT (name) DO NOTHING")){}
+            foreach(var unused in Query(@"INSERT INTO public.checksum_tags(checksum,tag_id)
+                SELECT k.value,t.id FROM json_array_elements_text($1::json) k CROSS JOIN public.tags t
+                WHERE t.name='已录制' ON CONFLICT (checksum,tag_id) DO NOTHING",json.Serialize(keys))){}
+            foreach(var unused in Query("COMMIT")){}
+        }
         public void SendTags(){
             BeginRead();
             SendRows("csdmTags",Query(@"SELECT json_build_object('id',id::text,'name',name,'color',color)

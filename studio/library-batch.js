@@ -95,7 +95,7 @@ async function prepareLibraryDemo(entry,options,players,report){
   const captureSeconds=jobs.reduce((total,job)=>total+ticks(job.cfg.sequences),0)/detected
   const outputSeconds=jobs.reduce((total,job)=>total+ticks(job.clips),0)/detected/Number(options.speed)
   const output=options.previewFolder||options.recordingFolder
-  const command=recordDemoCommand({...item,name:entry.name},profile,jobs,options,output,!options.previewFolder)
+  const command=recordDemoCommand({...item,name:entry.name,sourceKey:entry.checksum||item.sourceKey},profile,jobs,options,output,!options.previewFolder,true)
   return {name:entry.name,captureSeconds,outputSeconds,command,alternative:profile.alternative,
     targets:jobs.map(({id,name})=>({id,name})),missing:players.filter(id=>!jobs.some(job=>job.id===id))}
 }
@@ -189,6 +189,7 @@ async function startLibraryBatch(){
   }finally{
     libraryBatchRunning=false
     countFavoriteRecordings(recordedPlayers)
+    if(completed){if(csdmNative)refreshCsdm();recordingHistory.refresh(true)}
     recording(false)
   }
 }

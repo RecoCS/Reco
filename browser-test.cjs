@@ -4,37 +4,33 @@ let child
 const server=http.createServer((req,res)=>{
  const file=req.url.slice(1)
  if(file.startsWith("result?")){console.log(decodeURIComponent(file));process.exitCode=file==="result?ok"?0:1;res.end();child.kill();server.close();return}
- if(!/^(app.js|players.js|runtime.js|import.js|settings.js|radar.svg|hlae.js|csdm.js|library-ui.js|library-batch.js|theme.js|tools.js|worker.js|plan.js|style.css|index.html|demoparser2.js|demoparser2_bg.wasm|test.dem|icons\/reco-(16|32|48|128)\.png)$/.test(file)){res.writeHead(404).end();return}
+ if(!/^(history.js|app.js|players.js|runtime.js|import.js|settings.js|radar.svg|hlae.js|csdm.js|library-ui.js|library-batch.js|theme.js|tools.js|worker.js|plan.js|style.css|transition.css|transition.js|transition-events.js|transition-timeline.js|transition-plan.js|transition-timing.js|index.html|demoparser2.js|demoparser2_bg.wasm|test.dem|icons\/reco-(16|32|48|128)\.png)$/.test(file)){res.writeHead(404).end();return}
  res.setHeader("Content-Type",file.endsWith("wasm")?"application/wasm":file.endsWith("js")?"text/javascript":file.endsWith("css")?"text/css":file.endsWith("svg")?"image/svg+xml":file.endsWith("png")?"image/png":"application/octet-stream")
  if(file==="index.html"){
  res.setHeader("Content-Type","text/html;charset=utf-8")
- res.end(fs.readFileSync("studio/index.html","utf8")+`<script>
+ res.end(fs.readFileSync("studio/index.html","utf8").replace("<head>",`<head><script>
+ addEventListener("error",e=>fetch("result?"+encodeURIComponent([e.message,e.filename,e.lineno].join(" "))))
+ addEventListener("unhandledrejection",e=>fetch("result?"+encodeURIComponent(e.reason?.stack||e.reason)))
+ </script>`)+`<script>
  const importEntrySize=$("drop").getBoundingClientRect()
- const rosterHeight=document.querySelector(".roster").getBoundingClientRect().height
- const cuts=document.querySelector(".cuts")
- const parameters=document.querySelector(".workbench-controls")
- const cutsAlign=()=>innerWidth<=860||Math.abs(cuts.getBoundingClientRect().bottom-parameters.getBoundingClientRect().bottom)<=1
- const placeholderAligned=cutsAlign()
- if($("picker-placeholder").hidden||$("clip-picker-placeholder").hidden||!$("picker").hidden||
-    ! $("clip-picker").hidden)$("drop").dataset.invalidPlaceholder="true"
- const placeholderHeading=$("clip-picker-placeholder").querySelector(".placeholder-heading")
- if(parseFloat(getComputedStyle(placeholderHeading).fontSize)<18||
-    $("clip-picker-placeholder").querySelectorAll(".clip-placeholder-list span").length<6)
+ const roster=document.querySelector(".roster")
+ const rosterAligned=()=>innerWidth<=860||Math.abs(roster.getBoundingClientRect().bottom-$("recording-card").getBoundingClientRect().bottom)<=1
+ if(!rosterAligned()||$("picker-placeholder").hidden||!$("picker").hidden||
+    !$("record-history").hidden||!document.querySelector(".cuts").hidden||$("all")||
+    $("picker-placeholder").querySelectorAll(".roster-placeholder-grid span").length!==10)
    $("drop").dataset.invalidPlaceholder="true"
  if(!${real})acceptDemo(${JSON.stringify(require("./test-fixture.cjs")())})
  else fetch("test.dem").then(r=>r.blob()).then(b=>{load(new File([b],"test.dem"));worker.onerror=e=>fetch("result?"+e.message+e.filename+e.lineno)})
  const timer=setInterval(async()=>{
    if(!demo)return
    clearInterval(timer)
-   if(demo.players.length===10&&Math.abs(document.querySelector(".roster").getBoundingClientRect().height-rosterHeight)>1)
-     return fetch("result?workbench-placeholder-size")
-   if(!placeholderAligned||!cutsAlign()||$("players").scrollHeight>$("players").clientHeight)
+   if(!rosterAligned()||$("players").scrollHeight>$("players").clientHeight)
      return fetch("result?workbench-column-heights")
    if($("drop").dataset.invalidPlaceholder)return fetch("result?workbench-placeholder")
    const clipCount=demo.clips.length
    const blocked=!selected.length && $("record").disabled
    $("players").children[1].click()
-   let id=[...chosenIds][0]
+   let id=chosenId
    function change(name,value){$(name).value=value;$(name).dispatchEvent(new Event("input",{bubbles:true}))}
    const durationBefore=Number($("record-duration").getAttribute("aria-label"))
    change("speed","0.25")
@@ -48,26 +44,80 @@ const server=http.createServer((req,res)=>{
      return fetch("result?settings")
    const before=selected.length
    const toggle=name=>document.querySelector('input[name="'+name+'"]').click()
+   const hudMode=(key,value)=>{
+     control(key).value=hudModes[key].indexOf(value)
+     control(key).dispatchEvent(new Event("input",{bubbles:true}))
+   }
+   for(const key of Object.keys(hudModes)){
+     const slider=control(key)
+     if(slider.role!=="slider"||slider.getAttribute("aria-valuemax")!=="2"||slider.offsetWidth!==58||slider.offsetHeight!==28)
+       return fetch("result?hud-slider-size")
+   }
+   if($("pov-toggle")||control("hudCenter").getAttribute("aria-label")!=="仿POV视角"||
+      control("hudRadar").offsetTop!==control("hudScore").offsetTop)return fetch("result?hud-layout")
+   for(const key of Object.keys(hudModes)){
+     const slider=control(key)
+     for(let i=0;i<3;i++){
+       const next=(Number(slider.value)+1)%3
+       slider.click()
+       if(slider.value!==String(next)||slider.getAttribute("aria-valuenow")!==String(next)||
+         capturePresentation(settings)[key]!==hudModes[key][next])return fetch("result?cycle-"+key)
+     }
+   }
+   hudMode("hudRadar","round")
+   if($("hudRadar").hidden||getComputedStyle($("hudRadar")).borderRadius!=="50%")return fetch("result?round-radar")
+   hudMode("hudRadar","square")
+   hudMode("hudScore","numbers")
+   hudMode("hudCenter","demo")
+   toggle("radioBomb")
+   toggle("hudFeed")
+   const layout=capturePresentation(settings)
+   if($("hudRadar").dataset.mode!=="square"||$("hudScore").hidden||!$("hudFeed").hidden||
+     layout.hudCenter!=="demo"||layout.radioBomb||!layout.radioGrenade||!layout.radioWin)return fetch("result?hud-groups")
+   toggle("showOnlyDeathNotices")
+   if(!$("hudRadar").hidden||!$("hudCenter").hidden||control("hudScore").disabled||otherHud.some(hudVisible)||
+      $("hud-map").textContent.trim())return fetch("result?hud-override")
+   fill(JSON.parse(localStorage.getItem(cacheKey)))
+   if(otherHud.some(hudVisible)||!control("showOnlyDeathNotices").checked)return fetch("result?hud-hidden-reload")
+   toggle("showOnlyDeathNotices")
+   if(readHud("hudCenter")!=="demo"||readHud("hudRadar")!=="square")return fetch("result?hud-restore")
+   toggle("showOnlyDeathNotices")
+   hudMode("hudScore","numbers")
+   if(settings.showOnlyDeathNotices||$("hudScore").hidden||!$("hudRadar").hidden||
+      control("hudScore").getAttribute("aria-valuetext")!=="数字")return fetch("result?hud-release")
+   hudMode("hudScore","off")
+   if(!settings.showOnlyDeathNotices||!control("showOnlyDeathNotices").checked)return fetch("result?hud-auto-hide")
+   toggle("radioBomb")
+   toggle("hudFeed")
+   hudMode("hudRadar","off")
+   hudMode("hudScore","off")
+   hudMode("hudCenter","pov")
+   if($("tp-unchecked").role!=="switch")return fetch("result?transition-switch")
    const stripTags=control("stripPlatformTags")
    if(!stripTags.checked||parseFloat(getComputedStyle(stripTags).width)<52)return fetch("result?tag-switch-default")
    toggle("stripPlatformTags")
    if(settings.stripPlatformTags)return fetch("result?tag-switch-off")
    toggle("stripPlatformTags")
    if(!settings.stripPlatformTags)return fetch("result?tag-switch-on")
-   $("pov-toggle").click()
-   if(settings.povMode!=="spectator"||settings.povHud!=="hidden"||control("showPlayerInfo"))return fetch("result?pov-off")
-   $("pov-toggle").click()
+   control("hudCenter").click()
+   if(settings.povMode!=="spectator"||settings.povHud!=="hidden"||settings.hudCenter!=="demo"||control("showPlayerInfo"))return fetch("result?pov-demo")
+   control("hudCenter").click()
+   if(settings.povMode!=="spectator"||!$("hudCenter").hidden)return fetch("result?pov-off")
+   control("hudCenter").click()
    if(settings.povMode!=="auto"||settings.povHud!=="center")return fetch("result?pov-on")
    toggle("roundKillFeed")
    if(control("showXRay").disabled||settings.roundKillFeed)return fetch("result?clean-off")
    toggle("roundKillFeed")
    if(control("showXRay").disabled||control("showAssists").disabled||control("showOnlyDeathNotices").disabled||
       !settings.roundKillFeed||selected.length!==before)return fetch("result?clean-on")
+   $("remember").click()
    $("players").children[0].click()
+   if(chosenId===id||$("players").querySelectorAll('[aria-pressed=true]').length!==1||
+      !selected.every(c=>c.id===chosenId))return fetch("result?single-player")
    if($("player-note")||!$("remember").classList.contains("ghost"))return fetch("result?favorite-action")
    $("remember").click()
    const remembered=JSON.parse(localStorage.getItem(cacheKey)).favoriteSteamIds
-   if(remembered.length!==2||!remembered.includes(id))return fetch("result?favorites")
+   if(remembered.length!==2||!remembered.includes(id)||chosenId===id)return fetch("result?favorites")
    loadFavorites(["76561198000000000"])
    if(selected.length||!$("record").disabled||!$("export").disabled)return fetch("result?unmatched")
    // Exercise the real UI and runJobs boundary without invoking any local application.
@@ -96,33 +146,58 @@ const server=http.createServer((req,res)=>{
    beginImport("fixture.dem")
    acceptDemo(${JSON.stringify(require("./test-fixture.cjs")())})
    if(!placeholder.hidden||$("match-content").inert||$("work").hidden)return fetch("result?demo-import-ready")
+   demo.roster.forEach((p,i)=>p.side=i<5?3:2)
+   demo.events[0].assister_steamid=demo.roster[8].id
    fill(DEFAULTS)
    applySettings({...DEFAULTS})
-   $("all").click()
+   const cards=[...$("players").children]
+   if(cards.some((el,i)=>el.dataset.camp!==(i<5?"CT":"T")||el.offsetTop!==cards[i<5?0:5].offsetTop)||
+      cards[0].offsetTop===cards[5].offsetTop||cards[0].offsetLeft!==cards[5].offsetLeft||
+      cards[0].querySelector("code")||!cards[9].textContent.includes("T · 0/9"))return fetch("result?team-roster")
+   cards[8].click()
+   if($("history-track").querySelectorAll(".tl-assist").length!==1)return fetch("result?assist-events")
+   cards[9].click()
+   if($("history-track").querySelector(".tl-assist"))return fetch("result?stale-events")
+   if($("history-track").querySelectorAll(".tl-death").length!==9||selected.length)return fetch("result?death-events")
+   cards[0].click()
    const fail=what=>fetch("result?"+what)
-   if(selected.length!==7)return fail("all")
+   if(selected.length!==3||$("clips").children.length!==3||document.querySelector(".cuts").hidden||
+      $("history-labels").querySelectorAll(".history-player").length!==1)return fail("all")
    $("clip-multi").click()
-   if(selected.length!==1||selected[0].kills.length!==3||!$("clips").textContent.includes("1v3 胜"))return fail("multi")
+   if(selected.length!==1||selected[0].kills.length!==3||!shotRows[0].bar.title.includes("1v3 胜"))return fail("multi")
    $("clip-invert").click()
-   if(selected.length!==6||!$("track").children[1].classList.contains("skipped"))return fail("invert")
+   if(selected.length!==2||shotRows[0].bar.getAttribute("aria-pressed")!=="false")return fail("invert")
    $("clip-none").click()
-   if(selected.length||!$("record").disabled||!$("export").disabled||!$("save").disabled||!chosenIds.size)return fail("none")
+   if(selected.length||!$("record").disabled||!$("export").disabled||!$("save").disabled||!chosenId)return fail("none")
    $("clip-all").click()
-   document.querySelectorAll("#clips .solo")[1].click()
+   const track=$("history-track").getBoundingClientRect()
+   $("history-track").querySelector(".tl-kill").click()
+   if($("history-event").hidden||!$("event-summary").textContent.includes("1000")||
+      !$("clips").textContent.includes("1090"))return fail("kill-details")
+   $("clip-solo").click()
    const shot=selected[0].kills[0].tick
    if(shot!==1000||selected.length!==1||recordTargets().length!==1)return fail("solo")
-   const track=$("track").getBoundingClientRect()
-   $("track").children[1].click()
-   if($("track-selection").hidden||!$("track-selection").textContent.includes(selected[0].kills.length+" 杀")||
-      $("track-events").children.length!==selected[0].kills.length||$("record-duration").getAttribute("aria-label")==="—"||
-      $("track").getBoundingClientRect().top!==track.top)return fail("workbench-timeline")
+   if($("shot-inspector").hidden||!$("shot-summary").textContent.includes(selected[0].kills.length+" 杀")||
+      $("history-track").querySelectorAll(".tl-kill").length!==5||$("record-duration").getAttribute("aria-label")==="—"||
+      $("history-track").getBoundingClientRect().top!==track.top)return fail("workbench-timeline")
+   $("history-in").click()
+   if($("history-track").offsetWidth<track.width*1.9||$("history-track").querySelectorAll(".history-clip").length!==3)
+     return fail("workbench-zoom")
+   $("history-fit").click()
    change("speed","0.25")
    change("before",2)
    if(selected.length!==1||selected[0].startTick!==872)return fail("preserve")
-   const box=document.querySelectorAll("#clips input")[1]
+   const box=shotRows[0].bar
    box.click()
-   if(selected.length)return fail("uncheck")
-   box.click()
+   if(selected.length||shotRows[0].box.checked)return fail("uncheck")
+   shotRows[0].box.click()
+   if(box.getAttribute("aria-pressed")!=="true"||!box.classList.contains("current")||selected.length!==1)return fail("clip-sync")
+   shotRows[1].solo.click()
+   if(selected.length!==1||selected[0]!==shotRows[1].clip)return fail("list-solo")
+   shotRows[0].solo.click()
+   $("players").children[1].click()
+   $("players").children[0].click()
+   if(selected.length!==1||selected[0].kills[0].tick!==1000)return fail("preserve-player")
    const transfer=nativeTransfer
    let opened,lastTagChange,lastCreatedTag
    const tags=[{id:"1",name:"已观看",color:"#33ab84"}]
@@ -294,6 +369,234 @@ const server=http.createServer((req,res)=>{
    await $("csdm-export").onclick()
    if(opened!=="fixture-12.dem"||!$("csdm-export-status").textContent.includes("fixture.jsonl"))return fail("csdm-actions")
    if(!$("csdm-library").hidden||$("editor-page").hidden||selected.length!==1)return fail("csdm-editor-state")
+   {
+     const original=demo,chosen=selected[0],fixture=${JSON.stringify(require("./test-fixture.cjs")())}
+     const requests=[],profiles=[]
+     const player=fixture.roster[0].id,enemy=fixture.roster[9].id
+     fixture.rounds[1].freezeEnd=890
+     fixture.events.push({...fixture.events[0],user_steamid:fixture.roster[8].id,user_name:"Second"})
+     fixture.events.push({tick:1220,user_steamid:player,attacker_steamid:enemy,weapon:"AWP"})
+     fixture.events[5].assister_steamid=player
+     globalThis.chrome.runtime={connectNative(){}}
+     nativeTransfer=async (command,receive)=>{
+       if(command.action==="resolveVersion"){
+         profiles.push(command)
+         return receive({state:"profile",profile:{ready:true,game:"game-"+command.protocol,hlae:"2.190",plugin:"14168"}})
+       }
+       if(command.action==="pickDemo")return receive({state:"cancel"})
+       if(command.action!=="openCsdmDemo")throw Error(command.action)
+       if(!command.timeline)throw Error("No timeline requested")
+       requests.push(command.path)
+       if(command.path==="fixture-2.dem")throw Error("test failure")
+       const converted=command.path==="fixture-12.dem"
+       receive({state:"parsing",name:command.path})
+       receive({state:"transitionEvents",kind:"shots",rows:[{tick:960,id:player,weapon:"AK-47"},
+         ...[785,793,800].map(tick=>({tick,id:fixture.roster[1].id,weapon:"AK-47"}))]})
+       receive({state:"transitionEvents",kind:"shots",rows:[{tick:970,id:player,weapon:"AK-47"}]})
+       receive({state:"transitionEvents",kind:"damages",rows:[{tick:970,id:player,victim:enemy,damage:55}]})
+       receive({state:"transitionEvents",kind:"actions",rows:[{tick:840,id:player,kind:"spawn"},
+         {tick:917,id:player,kind:"equip",weapon:"ak47"},{tick:925,id:player,kind:"reload"}]})
+       return receive({...fixture,state:"ready",name:command.path,original:command.path,converted,
+         path:converted?"converted.dem":command.path,header:{map_name:"de_mirage",network_protocol:converted?14155:14167}})
+     }
+     location.hash="transition"
+     showStudioPage()
+     const side=(letter,query)=>$("transition-"+letter).querySelector(query)
+     const choose=(letter,name)=>{
+       side(letter,".tr-content").hidden?side(letter,".tr-add").click():side(letter,".tr-change").click()
+       change("transition-search",name)
+       return $("transition-results").firstElementChild
+     }
+     if($("transition-page").hidden||!$("editor-page").hidden||!$("transition-swap").disabled||
+        $("nav-transition").getAttribute("aria-current")!=="page")return fail("transition-route")
+     if(choose("a","missing"))return fail("transition-missing")
+     change("transition-search","mirage")
+     if(!$("transition-picker").open||$("transition-results").childElementCount!==13)return fail("transition-library")
+     change("transition-search","FIXTURE-12")
+     await $("transition-results").firstElementChild.onclick()
+     side("a","input[type=radio]").click()
+     if($("transition-picker").open||profiles[0]?.convertedPath!=="converted.dem"||
+        side("a",".tr-players").childElementCount!==10||!side("b",".tr-content").hidden)return fail("transition-first")
+     await choose("b","fixture-12").onclick()
+     side("b",".tr-players label:nth-child(2) input").click()
+     if(requests.length!==1||profiles.length!==2||side("a",":checked").value===side("b",":checked").value)
+       return fail("transition-cached")
+     const lines=$("transition-lines"),[a,b]=lines.children
+     const aq=q=>a.querySelector(q),bq=q=>b.querySelector(q)
+     const marks=a.querySelectorAll(".tl-track button.tl-kill")
+     if(lines.childElementCount!==2||marks.length!==6||marks[0].style.top===marks[1].style.top||
+        !aq(".tl-assist")||!aq(".tl-life")||!aq(".tl-round[title*='890']"))return fail("timeline-stacked")
+     marks[1].click()
+     if(!aq(".tl-selection").textContent.includes("Second")||!aq(".tl-window")||!aq(".tl-local .tl-reload")||
+        a.querySelectorAll(".tl-local .tl-shot").length!==2||!aq(".tl-local .tl-hit").title.includes("55")||
+        !bq(".tl-local").hidden)return fail("timeline-detail")
+     aq(".tl-local .tl-hit").dispatchEvent(new Event("pointerenter"))
+     if(!aq(".tl-hint").textContent.includes("Tick 970"))return fail("timeline-hover")
+     aq(".tl-in").click()
+     if(aq("output").textContent!=="2×"||bq("output").textContent!=="1×")return fail("timeline-zoom")
+     aq(".tl-reset").click()
+     aq(".tl-round").click()
+     if(aq("output").textContent==="1×"||aq("select").value!=="1")return fail("timeline-round")
+     const viewport=aq(".tl-scroll")
+     viewport.scrollLeft=0
+     viewport.setPointerCapture=()=>{}
+     for(const [name,x] of [["pointerdown",185],["pointermove",95],["pointerup",95]])
+       viewport.dispatchEvent(new PointerEvent(name,{clientX:x,buttons:name==="pointerup"?0:1}))
+     if(viewport.scrollLeft<80)return fail("timeline-pan")
+     aq(".tl-reset").click()
+     aq(".tl-track button.tl-death").click()
+     bq(".tl-next").click()
+     if($("transition-plan").hidden||$("tp-deathOffset-tick").value!=="1220"||$("tp-lead-tick").value!=="657"||
+        !bq(".tl-reference")||$("tp-fit").hidden||!$("tp-save").disabled)return fail("timing-detection")
+     $("tp-fit").click()
+     if($("tp-save").disabled||$("tp-after-tick").value!=="840"||$("tp-segments").childElementCount!==4)
+       return fail("timing-fit")
+     change("tp-before-tick","907")
+     change("tp-deathOffset-sec","-0.5")
+     if($("tp-before-sec").value!=="4.890625"||$("tp-flyOut-tick").value!=="1348")return fail("timing-offset")
+     change("tp-lead-tick","")
+     if(!$("tp-save").disabled||!$("tp-preview").hidden)return fail("timing-invalid")
+     change("tp-lead-tick","670")
+     $("tp-reference").value="793"
+     $("tp-reference").onchange()
+     const originalDownload=download
+     let exported
+     download=data=>exported=JSON.parse(data)
+     $("tp-save").click()
+     download=originalDownload
+     if(exported?.B.reference.mode!=="manual"||exported.B.handoffTick!==678||exported.B.recording.startTick!==518||
+        exported.A.povSampleTick!==1188||exported.A.recording.startTick!==907)return fail("timing-export")
+     if(exported.route!=="auto"||exported.entryMode!=="soul"||exported.editHandles?.tailSeconds!==1||exported.editHandles?.headSeconds!==1||
+        !$("tp-overlap").textContent.includes("2 秒"))return fail("transition-handle-default")
+     change("tp-tail","-1")
+     if(!$("tp-save").disabled||!$("tp-test").disabled)return fail("transition-handle-invalid")
+     change("tp-tail","0.5")
+     change("tp-head","1.2")
+     $("tp-unchecked").checked=true
+     $("tp-route").value="interior"
+     $("tp-route").onchange()
+     if($("tp-handles").hidden||!$("tp-unchecked").disabled)return fail("transition-interior-controls")
+     if($("tp-preset").hidden||$("tp-preset").value||$("tp-preset").options.length!==3)return fail("transition-map-presets")
+     $("tp-preset").value="de_mirage/site-a"
+     $("tp-preset").onchange()
+     download=data=>exported=JSON.parse(data)
+     $("tp-save").click()
+     download=originalDownload
+     if(exported.routePreset!=="de_mirage/site-a"||exported.route!=="interior")return fail("transition-preset-export")
+     const restoreTransfer=nativeTransfer,flights=[]
+     nativeTransfer=async(command,receive)=>{
+       flights.push(command)
+       receive({state:"progress",message:"test"})
+       return receive({state:"done",file:"complete.mp4",flight:"flight.mp4"})
+     }
+     await $("tp-test").onclick()
+     $("tp-entry").value="direct"
+     $("tp-entry").onchange()
+     $("tp-route").value="sky"
+     $("tp-route").onchange()
+     if(flights[0].plan.route!=="interior"||flights[0].plan.routePreset!=="de_mirage/site-a"||
+        !$("tp-preset").hidden||flights[0].sky||flights[0].allowUnchecked||
+        !$("tp-handles").hidden||flights[0].plan.editHandles.tailSeconds!==.5||
+        flights[0].plan.editHandles.headSeconds!==1.2)return fail("transition-handles")
+     const priorSettings=settings
+     settings={...settings,musicVolumes:{snd_musicvolume:.25},grenadeTrail:1.5,showXRay:false,framerate:240,resolution:"1440x1080",encodingPreset:"p1s",crosshairMode:"hidden",
+       povMode:"spectator",gameDisplay:"borderless",speed:"0.5",recordAudio:false,playerVoicesEnabled:true,
+       feedDuration:22,roundKillFeed:true,feedRedBorder:false}
+     await $("tp-record").onclick()
+     if(!["1920 × 1080","240 FPS","0.5×","MOV","无声","第一人称观战"].every(v=>$("tp-spec").textContent.includes(v))||
+        !$("tp-info").textContent.includes("穿行时隐藏击杀条"))return fail("transition-visible-specs")
+     settings=priorSettings
+     nativeTransfer=restoreTransfer
+     const prev=flights[0].recording,rec=flights[1].recording
+     if(prev.framerate!==Math.min(settings.framerate,30)||prev.height!==1080||prev.ffmpegSettings.videoContainer!=="mp4"||
+        rec.width!==1440||rec.height!==1080||rec.framerate!==240||rec.speed!==.5||rec.gameDisplay!=="borderless"||
+        !rec.stretch||rec.ffmpegSettings.videoCodec!=="prores"||rec.ffmpegSettings.videoContainer!=="mov"||
+        rec.crosshair[0]!=="crosshair 0"||rec.povMode!=="spectator"||rec.recordAudio||rec.playerVoicesEnabled||
+        rec.showXRay||rec.presentation.musicVolumes.snd_musicvolume!==.25||rec.presentation.grenadeTrail!==1.5||
+        rec.feedDuration!==22||rec.feedRedBorder||flights[1].plan.recording||flights[1].plan.studioStartup)
+       return fail("transition-capture-settings")
+     if(flights.length!==2||flights[0].action!=="recordTransition"||!flights[0].preview||
+        flights[0].plan.entryMode!=="soul"||flights[1].plan.entryMode!=="direct"||
+        flights[1].preview||!flights[1].sky||flights[1].plan.route!=="sky"||flights[1].plan.routePreset||
+        flights[1].plan.editHandles||flights[1].plan.B.handoffTick!==678||
+        flights[1].plan.A.demo.path!=="converted.dem"||!$("tp-progress").textContent.includes("flight.mp4"))
+       return fail("transition-capture-request")
+     $("tp-reference").value="kill"
+     $("tp-reference").onchange()
+     if($("tp-lead-tick").value!=="685")return fail("timing-kill")
+     $("tp-reset").click()
+     if($("tp-preset").value||!$("tp-preset").hidden||$("tp-entry").value!=="soul"||
+        $("tp-reference").value!=="auto"||$("tp-before-sec").value!=="5"||$("tp-deathOffset-sec").value!=="0")
+       return fail("timing-reset")
+     $("transition-swap").click()
+     if(!$("transition-plan").hidden||!$("tp-save").disabled)return fail("timing-swap")
+     if(lines.firstElementChild!==b||!aq(".tl-local").hidden||aq("button.tl-death")||
+        !bq(".tl-selection").textContent.includes("800"))return fail("timeline-swap-roles")
+     $("transition-swap").click()
+     aq(".tl-next").click()
+     aq(".tl-next").click()
+     if(!aq(".tl-selection").textContent.includes("Second"))return fail("timeline-next-same-tick")
+     if($("transition-plan").hidden||$("tp-delay-tick").value!=="1096")return fail("timing-kill-delay")
+     await choose("b","fixture-1.dem").onclick()
+     if(lines.childElementCount!==1||!aq(".tl-selection").textContent.includes("Second"))return fail("timeline-preserve")
+     if(side("b",":checked")||side("a",":checked").value!==fixture.roster[0].id)return fail("transition-replace")
+     const find=side("b","input[type=search]")
+     find.value=fixture.roster[9].id
+     find.oninput()
+     side("b","label:not([hidden]) input").click()
+     $("transition-swap").click()
+     if(side("a",":checked").value!==fixture.roster[9].id||side("b",":checked").value!==fixture.roster[0].id||
+        !side("a",".tr-runtime").textContent.includes("game-14167")||!side("b",".tr-runtime").textContent.includes("game-14155")||
+        side("a",".tr-name").textContent!=="fixture-1.dem"||side("a","input[type=search]")!==find)return fail("transition-swap")
+     await choose("a","fixture-2.dem").onclick()
+     if(!side("a",".tr-progress").textContent.includes("test failure")||side("a",":checked").value!==fixture.roster[9].id)
+       return fail("transition-error-preserve")
+     side("b",".tr-change").click()
+     await $("transition-local").onclick()
+     if(side("b",":checked").value!==fixture.roster[0].id)return fail("transition-cancel")
+     side("a",".tr-clear").click()
+     side("a",".tr-add").click()
+     await $("transition-reuse").onclick()
+     if(side("a",".tr-name").textContent!=="fixture-12.dem"||side("a",":checked")||requests.length!==3)
+       return fail("transition-reuse")
+     const [left,right]=["a","b"].map(letter=>choose(letter,"fixture-3.dem").onclick())
+     await Promise.all([left,right])
+     if(requests.length!==4||["a","b"].some(letter=>side(letter,".tr-name").textContent!=="fixture-3.dem"))
+       return fail("transition-concurrent")
+     const parse=parseInBrowser
+     let separate
+     parseInBrowser=async (file,standalone,timeline)=>{separate=standalone&&timeline;return fixture}
+     side("a",".tr-change").click()
+     await $("transition-file").onchange({target:{files:[new File(["test"],"browser.dem")]}})
+     if(!separate||side("a",".tr-name").textContent!=="browser.dem"||side("b",".tr-name").textContent!=="fixture-3.dem")
+       return fail("transition-browser-file")
+     const mock=nativeTransfer
+     let uploaded=false,wasm=false
+     nativeTransfer=async (request,receive)=>{
+       if(request.action==="importDemo"&&request.timeline){
+         uploaded=true
+         receive({state:"analyzing"})
+         return receive({...fixture,state:"ready",name:"cache.dem",path:"cache.dem"})
+       }
+       if(request.action==="pickDemo"&&request.timeline){
+         receive({state:"browserChunk",chunk:"AQID"},{postMessage(){}})
+         return receive({state:"browserReady",name:"fallback.dem",path:"fallback.dem"})
+       }
+       return mock(request,receive)
+     }
+     parseInBrowser=async()=>{throw Error("EntityNotFound")}
+     await $("transition-file").onchange({target:{files:[new File(["test"],"official.dem")]}})
+     if(!uploaded||side("a",".tr-name").textContent!=="official.dem")return fail("transition-fallback-native")
+     parseInBrowser=async (blob,standalone,timeline)=>{wasm=blob.size===3&&standalone&&timeline;return fixture}
+     side("b",".tr-change").click()
+     await $("transition-local").onclick()
+     if(!wasm||side("b",".tr-name").textContent!=="fallback.dem")return fail("transition-fallback-wasm")
+     parseInBrowser=parse
+     location.hash="edit"
+     showStudioPage()
+     globalThis.chrome.runtime=runtime
+     if(!$("transition-page").hidden||demo!==original||selected[0]!==chosen)return fail("transition-isolation")
+   }
    nativeTransfer=transfer
    let saved,command
    download=data=>saved=JSON.parse(data)
@@ -397,13 +700,18 @@ const server=http.createServer((req,res)=>{
      receive({state:"recorded",completed:1})
      return receive({state:"done"})
    }
-   const compose=control("feedComposite"),keepAlpha=control("feedKeepAlpha")
-   if(!compose.checked||keepAlpha.checked)return fail("feed-default")
-   compose.click()
-   if($("feed-output-note").hidden||!$("record").disabled)return fail("feed-no-output")
-   keepAlpha.click()
-   if(compose.checked||!keepAlpha.checked||!$("feed-output-note").hidden||$("record").disabled)return fail("feed-alpha")
-   compose.click()
+   if(control("feedComposite")||control("feedKeepAlpha")||settings.feedDuration!==3000||
+      !settings.feedRedBorder||!settings.concatenateSequences)return fail("native-feed-default")
+   change("feed-duration",12)
+   toggle("feedRedBorder")
+   toggle("concatenateSequences")
+   const nativeJobs=playerJobs("fixture.dem",selected,new Set([chosenId]),settings,null,64,demo.clips,demo.events)
+   const nativeJob=recordDemoCommand(demo,demo.profile,nativeJobs,settings).jobs[0],seq=nativeJob.sequences[0]
+   if(nativeJob.studioFeed||nativeJob.concatenateSequences||seq.deathNoticesDuration!==12||
+      !seq.playersOptions[0].showKill||seq.playersOptions[0].highlightKill)return fail("native-feed-options")
+   change("feed-duration",3000)
+   toggle("feedRedBorder")
+   toggle("concatenateSequences")
    if(settings.crosshairMode!=="purple"||settings.encodingPreset!=="c1")return fail("purple-defaults")
    change("game-display","borderless")
    change("video-format","mkv")
@@ -415,8 +723,12 @@ const server=http.createServer((req,res)=>{
        "sample.cfg",{type:"text/plain"})
    ]}})
    if($("record").disabled||!settings.crosshairCfg.includes("cl_crosshairsize 2")||settings.crosshairCfg.includes("exec"))return fail("cfg-import")
-   if(!settings.useCsdmLaunch)return fail("launch-default")
-   change("launch-args","+worldwide")
+   if(settings.useCsdmLaunch||settings.launchArgs!=="-worldwide -insecure"||
+      $("launch-args").value!==settings.launchArgs)return fail("launch-default")
+   fill({...settings,useCsdmLaunch:true,launchArgs:""})
+   if(collect().useCsdmLaunch||collect().launchArgs!==DEFAULTS.launchArgs)return fail("launch-migrate")
+   control("useCsdmLaunch").click()
+   change("launch-args","-console")
    const picker=$("launch-cfg-file"),pickButton=$("launch-cfg-pick")
    let openedCfgPicker=false
    const openCfg=picker.click
@@ -426,12 +738,38 @@ const server=http.createServer((req,res)=>{
    if(!openedCfgPicker||!picker.hidden||$("launch-cfg-name").textContent!=="未选择 CFG")return fail("launch-cfg-picker")
    await picker.onchange({target:{value:"startup.txt",files:[new File(["echo reco"],"startup.txt")]}})
    if(settings.launchCfg||!$("launch-cfg-status").classList.contains("warn"))return fail("launch-cfg-invalid")
+   const beforeImportCfg=settings
+   const audioCfg="volume 0.49; snd_musicvolume 0.36; snd_mvp_volume 0.09; snd_tensecondwarning_volume 0.04; snd_roundend_volume_casual 0.25; snd_mute_mvp_music_live_players 1; spec_show_xray 1; mp_display_kill_assists 0; sv_grenade_trajectory_time_spectator 3.5; cl_crosshairsize 2.5; mirv_streams record fps 120; mirv_streams record startMovieWav 1"
+   await picker.onchange({target:{value:"audio.cfg",files:[new File([audioCfg],"audio.cfg")]}})
+   if($("gain-mvp").value!=="30"||$("gain-volume").value!=="70"||$("gain-snd_musicvolume").value!=="60"||
+      !$("mute-mvp").checked||settings.framerate!==120||!settings.showXRay||settings.showAssists||
+      settings.grenadeTrail!==3.5||settings.crosshairSize!==2.5||settings.crosshairMode!=="cfg")return fail("cfg-sync")
+   change("music-mode","_casual")
+   if($("gain-roundend").value!=="50")return fail("cfg-music-mode")
+   change("music-mode","")
+   $("music-mute").click()
+   if(settings.musicVolumes.snd_musicvolume!==0)return fail("cfg-music-mute")
+   $("music-mute").click()
+   control("showXRay").click()
+   change("gain-mvp",50)
+   $("gain-mvp").dispatchEvent(new Event("change",{bubbles:true}))
+   fill(JSON.parse(JSON.stringify(settings)))
+   const importedJobs=playerJobs("fixture.dem",selected,new Set([chosenId]),settings,null,64,demo.clips,demo.events)
+   const importedCommand=recordDemoCommand(demo,demo.profile,importedJobs,settings)
+   const afterImport=importedCommand.jobs[0].studioPresentation
+   if(afterImport.musicVolumes.snd_musicvolume!==.36||afterImport.musicVolumes.snd_mvp_volume!==.25||
+      afterImport.grenadeTrail!==0||importedCommand.jobs[0].sequences[0].showXRay||
+      atob(importedCommand.studioStartup.launchCfg)!==audioCfg)return fail("cfg-manual-override")
+   $("launch-cfg-apply").click()
+   if(settings.musicVolumes.snd_mvp_volume!==.09||!settings.showXRay||settings.grenadeTrail!==3.5)return fail("cfg-reapply")
+   fill(beforeImportCfg)
+   applySettings(beforeImportCfg)
    const launchCfg=new File(["echo reco"],"startup.cfg")
    await picker.onchange({target:{value:launchCfg.name,files:[launchCfg]}})
    if(settings.launchCfgName!==launchCfg.name||atob(settings.launchCfg)!=="echo reco"||
       $("launch-cfg-name").textContent!==launchCfg.name||!pickButton.textContent.includes("更换 CFG"))return fail("launch-cfg")
    await runJobs(true)
-   if(!command.studioStartup.useCsdmLaunch||command.studioStartup.launchArgs!=="+worldwide"||
+   if(!command.studioStartup.useCsdmLaunch||command.studioStartup.launchArgs!=="-console"||
       atob(command.studioStartup.launchCfg)!=="echo reco")return fail("launch-record-message")
    $("launch-cfg-clear").click()
    if(settings.launchCfg||settings.launchCfgName||document.activeElement!==pickButton)return fail("launch-cfg-clear")
@@ -439,9 +777,9 @@ const server=http.createServer((req,res)=>{
       !$("library-record-detail").textContent.includes("已完成 1 名玩家"))return fail("library-recording-status")
    if(command?.jobs.length!==1||command.jobs[0].roundCuts.length!==1||command.jobs[0].roundCuts[0].startTick!==872
       ||command.steam!==true||command.steamExe!==steamExe)return fail("record")
-   if(command.jobs[0].studioFeed.composite!==true||command.jobs[0].studioFeed.keepAlpha!==true)return fail("feed-both")
+   if(command.jobs[0].studioFeed||!command.jobs[0].concatenateSequences)return fail("native-merged")
    const videoJob=command.jobs[0]
-   if(videoJob.studioFeed.style!=="purple"||videoJob.studioNames.clips[0].kills!==3||
+   if(videoJob.sequences[0].deathNoticesDuration!==3000||videoJob.studioNames.clips[0].kills!==3||
      videoJob.studioNames.clips[0].opponents!==3||videoJob.studioNames.clips[0].weapon!=="AK47"||
      videoJob.studioNames.clips[0].rounds[0]!==2)return fail("asset-source-and-output-names")
    if(videoJob.studioDisplay!=="borderless"||videoJob.ffmpegSettings.videoContainer!=="mkv"||
@@ -456,13 +794,14 @@ const server=http.createServer((req,res)=>{
    const previewButton=$("record-preview"),formalButton=$("record")
    const aRect=previewButton.getBoundingClientRect(),bRect=formalButton.getBoundingClientRect()
    const recordingCard=$("recording-card")
-   if(recordingCard.previousElementSibling!==$("work")||!$("picker").closest(".clip-column")||
-      !$("picker-placeholder").hidden||!$("clip-picker-placeholder").hidden||
+   if(!recordingCard.previousElementSibling.contains($("work"))||!$("picker").closest(".clip-column")||
+      !$("picker-placeholder").hidden||!document.querySelector(".cuts").contains($("clip-picker"))||
       $("workbench-demos")||$("preview"))return fail("workbench-card-order")
-   const workBounds=$("work").getBoundingClientRect(),clipBounds=$("picker").closest(".clip-column").getBoundingClientRect()
+   const workBounds=recordingCard.getBoundingClientRect(),clipBounds=$("picker").closest(".clip-column").getBoundingClientRect()
    const parameterBounds=$("settings").closest("aside").getBoundingClientRect()
-   if((innerWidth>860&&(clipBounds.left<workBounds.right||Math.abs(parameterBounds.right-workBounds.right)>1||
-       Math.abs(clipBounds.bottom-parameterBounds.bottom)>1))||
+   if((innerWidth>860&&(clipBounds.left<workBounds.right||Math.abs(parameterBounds.right-clipBounds.right)>1||
+       clipBounds.width<workBounds.width||clipBounds.bottom>$("record-history").getBoundingClientRect().top||
+       $("record-history").getBoundingClientRect().bottom>parameterBounds.top))||
       Math.abs(parameterBounds.left-workBounds.left)>1||!$("hlae").closest("footer"))
      return fail("workbench-columns")
    if(!previewButton.closest("#recording-card")||previewButton.parentElement!==formalButton.parentElement||
@@ -473,18 +812,18 @@ const server=http.createServer((req,res)=>{
    recalculate()
    if(control("showOnlyDeathNotices").disabled)return fail("native HUD controls")
    await runJobs(true,true)
-   if(command.jobs[0].studioPov!=="native"||command.jobs[0].studioPovHud!=="center"||
-     !command.jobs[0].studioNativeInfo||command.jobs[0].studioEncoding.badge)return fail("native POV preview")
+   if(command.jobs.length!==1||command.jobs[0].outputFileName!==chosenId||command.jobs[0].studioPov!=="native"||command.jobs[0].studioPovHud!=="center"||
+     command.jobs[0].studioNativeInfo||command.jobs[0].studioEncoding.badge)return fail("native POV preview")
    if(command.outputFolder!=="E:/Preview Export"||command.previewSubfolder||
      command.jobs[0].width!==1920||command.jobs[0].height!==1080||command.jobs[0].framerate!==30||
      command.jobs[0].ffmpegSettings.videoContainer!=="mp4"||command.jobs[0].ffmpegSettings.audioBitrate!==96||
-     command.jobs[0].studioEncoding.audioSampleRate!==24000||!command.jobs[0].studioFeed.composite||
-     command.jobs[0].studioFeed.keepAlpha)return fail("preview-recording")
+     command.jobs[0].studioEncoding.audioSampleRate!==24000||command.jobs[0].studioFeed||
+     !command.jobs[0].sequences[0].playersOptions[0].highlightKill)return fail("preview-recording")
    demo.profile={ready:true}
    await runJobs(true)
    if(command.jobs[0].studioPov!=="spectator")return fail("old client fallback")
    if(command.outputFolder!=="D:/Formal Export"||command.previewSubfolder||
-     command.jobs[0].width!==3840||!command.jobs[0].studioFeed.keepAlpha)return fail("formal-recording")
+     command.jobs[0].width!==3840||command.jobs[0].studioFeed)return fail("formal-recording")
    globalThis.chrome.runtime={connectNative(){}}
    const batchFixture=${JSON.stringify(require("./test-fixture.cjs")())}
    const batchCommands=[]
@@ -513,9 +852,11 @@ const server=http.createServer((req,res)=>{
      receive({state:"csdmPlayerNames",rows:[{id:topPlayer.id,name:"常用队友"},{id:topPlayer.id,name:"历史昵称"}]})
      return receive({state:"csdmPlayerNamesDone"})
    }
+   $("none").click()
    loadFavorites([otherPlayer.id,topPlayer.id],{
      [topPlayer.id]:{name:"旧手填昵称",uses:4}
    })
+   if(chosenId!==topPlayer.id||recordTargets().length!==1)return fail("single-favorite")
    await refreshFavoriteNames()
    $("library-batch-mode").click()
    const [topButton,otherButton]=$("library-batch-players").children
@@ -566,7 +907,9 @@ const server=http.createServer((req,res)=>{
    showStudioPage()
    if($("settings-page").hidden||!$("editor-page").hidden||
       $("settings-page").lastElementChild!==$("project-credits").closest("section")||
-      $("project-credits").querySelectorAll("a").length!==10||
+      !["awpy-data","cs-demo-analyzer","SteamCMD","DepotDownloader","ffmpeg.org","licenses/wasm-notices.txt","licenses/demoparser2-MIT.txt"]
+        .every(url=>[...$("project-credits").querySelectorAll("a")].some(link=>link.href.includes(url)))||
+      !$("project-credits").querySelector("details").textContent.includes("TakeSense")||
       $("preview-folder").closest("main")!==$("settings-page")||
       $("favorite-cards").firstElementChild.querySelector("strong").textContent!=="常用队友"||
       !$("favorite-cards").firstElementChild.textContent.includes("历史昵称")||$("id-nickname"))
@@ -598,7 +941,7 @@ const server=http.createServer((req,res)=>{
    if(writes.length!==2||Object.hasOwn(writes[1],"favoritePlayers")||localStorage.getItem(dirtyKey)||
       !JSON.parse(localStorage.getItem(cacheKey)).favoritePlayers[topPlayer.id])
      return fail("legacy-recording-settings")
-   const unsupported=["favoritePlayers","stripPlatformTags","useCsdmLaunch","launchArgs","launchCfg","launchCfgName"]
+   const unsupported=["favoritePlayers","feedDuration","stripPlatformTags","useCsdmLaunch","launchArgs","launchCfg","launchCfgName"]
    let savedLegacy
    chrome.runtime.sendMessage=async ({settings:payload})=>{
      if(!payload)return {state:"ok",path:"fixture-recording.json",settings:savedLegacy}
@@ -625,13 +968,42 @@ const server=http.createServer((req,res)=>{
    if($("saved").textContent!=="配置文件保存失败"||$("preferences-saved").textContent||
       localStorage.getItem(dirtyKey)!=="1"||JSON.parse(localStorage.getItem(cacheKey)).framerate!==30)
      return fail("recording-settings-write-failure")
+   const historyFixture=demo
+   historyFixture.sourceKey="abc"
+   $("players").children[0].click()
+   const activePlayer=chosenId
+   const calls=[]
+   chrome.runtime.connectNative=()=>{}
+   nativeTransfer=async(q,receive)=>{
+     calls.push(q)
+     if(q.action==="recordingHistory")for(const kind of ["clip","flight"]){
+       const source={key:"abc",steamId:activePlayer,player:"A",name:"demo-a",rounds:[2,3]}
+       receive({state:"recordingItem",id:kind,kind,created:"2026-12-31T00:00:00Z",name:kind+".mp4",linked:true,
+         preview:kind==="clip",sources:kind==="clip"?[source]:[source,{...source,key:"def",name:"demo-b"}]})
+     }
+     return receive({state:"historyDone"})
+   }
+   recordingHistory.load(historyFixture)
+   await recordingHistory.refresh(true)
+   const rail=$("history-track")
+   if(rail.querySelectorAll('[data-lane="预览"]').length!==2||rail.querySelectorAll('[data-lane="转场"]').length!==2||
+      !$("history-files").textContent.includes("～")||!$("history-files").textContent.includes("demo-b"))return fail("history-lanes")
+   $("players").children[1].click()
+   if(rail.querySelector('[data-lane="预览"],[data-lane="转场"]')||$("history-files").children.length)
+     return fail("history-player-filter")
+   $("players").children[0].click()
+   rail.querySelector('[data-lane="转场"]').click()
+   await $("history-files").querySelector(".history-entry .ghost").onclick()
+   if(calls.at(-1).action!=="playRecording"||calls.at(-1).id!=="flight")return fail("history-play")
+   await $("history-files").querySelector(".history-entry .plain").onclick()
+   if(!calls.some(q=>q.action==="toggleRecordingLink"&&q.detached))return fail("history-detach")
    fetch("result?ok")
  },100)</script>`)
  }else fs.createReadStream(file==="test.dem"?"demoparser/src/parser/test_demo.dem":"studio/"+file).pipe(res)
 })
 server.listen(0,"127.0.0.1",()=>{
 process.exitCode=1
-child=cp.spawn("C:/Program Files/Google/Chrome/Application/chrome.exe",["--headless","--no-first-run","--user-data-dir="+fs.mkdtempSync(path.join(os.tmpdir(),"studio-")),"http://127.0.0.1:"+server.address().port+"/index.html"],{windowsHide:true,timeout:12000})
+child=cp.spawn("C:/Program Files/Google/Chrome/Application/chrome.exe",["--headless","--window-size=1440,980","--no-first-run","--user-data-dir="+fs.mkdtempSync(path.join(os.tmpdir(),"studio-")),"http://127.0.0.1:"+server.address().port+"/index.html"],{windowsHide:true,timeout:12000})
 child.on('exit',()=>server.close())
 child.stderr.on('data',b=>{if(b.toString().includes("CONSOLE"))console.log(b.toString())})
 })

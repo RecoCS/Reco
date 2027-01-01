@@ -51,7 +51,7 @@ function nativeTransfer(command,receive){
         else submit()
       }catch(e){end(false,e)}
     }
-    connect(command.action==="recordBatch")
+    connect(command.action==="recordBatch"||command.action==="recordTransition")
   })
 }
 
@@ -59,11 +59,12 @@ function beginImport(name){
   showClipPanels(false)
   worker?.terminate()
   demo=null
-  chosenIds.clear()
+  recordingHistory.load(null)
+  chosenId=null
+  $("clips").replaceChildren()
   selected=[]
   shotRows=[]
   inspectedShot=undefined
-  $("clips").replaceChildren()
   $("record").disabled=$("record-preview").disabled=true
   $("status").textContent=""
   sourcePath=""
@@ -88,6 +89,7 @@ function endImport(){
 function failImport(reason){
   showClipPanels(false)
   demo=null
+  recordingHistory.load(null)
   endImport()
   $("work").hidden=true
   $("drop").hidden=false
@@ -104,6 +106,7 @@ function acceptDemo(data){
   sourcePath=data.path||""
   showPaths()
   recalculate()
+  recordingHistory.load(data)
 }
 function showPaths(){
   $("path").replaceChildren()
@@ -119,17 +122,18 @@ function showPaths(){
   if(formal)node($("path"),"div","正式录制目录　"+formal)
   if(settings.previewFolder)node($("path"),"div","预览目录　"+settings.previewFolder)
 }
-function parseInBrowser(file){
+function parseInBrowser(file,standalone=false,timeline=false){
   return new Promise((resolve,reject)=>{
-    const parser=worker=new Worker("worker.js")
+    const parser=new Worker("worker.js")
+    if(!standalone)worker=parser
     parser.onerror=()=>{parser.terminate();reject(Error("浏览器解析失败"))}
     parser.onmessage=({data})=>{
       parser.terminate()
-      if(data.error || !data.roster?.some(p=>isPlayerId(p.id)) || !data.events?.length)
+      if(data.error || !data.roster?.some(p=>isPlayerId(p.id)) || ((!timeline||!standalone)&&!data.events?.length))
         reject(Error(data.error||"未获取到玩家或击杀事件"))
       else resolve(data)
     }
-    parser.postMessage(file)
+    parser.postMessage(timeline?{file,timeline}:file)
   })
 }
 async function fileProtocol(file){
@@ -161,7 +165,7 @@ async function fileProtocol(file){
   return null
 }
 function demoReceiver(uploaded,report){
-  const events=[],chunks=[]
+  const events=[],chunks=[],streams={}
   return (value,port)=>{
     if(value.state==="cancel")return null
     if(value.state==="parsing"){
@@ -174,15 +178,19 @@ function demoReceiver(uploaded,report){
       else $("import-progress").textContent=message
     }
     if(value.state==="events")events.push(...value.events)
+    if(value.state==="transitionEvents"&&["shots","damages","actions","playerEconomies"].includes(value.kind)){
+      (streams[value.kind]??=[]).push(...value.rows)
+    }
     if(value.state==="ready"){
       const paths=uploaded?{name:uploaded.name,original:null}:{}
-      return {...value,...paths,events:events.concat(value.events)}
+      return {...value,...paths,...streams,events:events.concat(value.events)}
     }
     if(value.state==="browserChunk"){
       const bytes=Uint8Array.fromBase64?Uint8Array.fromBase64(value.chunk):
         Uint8Array.from(atob(value.chunk),byte=>byte.charCodeAt(0))
       chunks.push(bytes)
-      $("import-progress").textContent="正在读取录像供浏览器解析"
+      if(report)report("正在读取录像供浏览器解析")
+      else $("import-progress").textContent="正在读取录像供浏览器解析"
       port.postMessage({next:true})
     }
     if(value.state==="browserReady"){
@@ -191,12 +199,12 @@ function demoReceiver(uploaded,report){
     }
   }
 }
-async function finishNativeImport(result,report){
+async function finishNativeImport(result,report,timeline=false){
   if(!result?.browserFile)return result
   const {browserFile,...metadata}=result
   if(report)report("正在用浏览器解析录像")
   else $("import-progress").textContent="正在用浏览器解析录像"
-  return {...metadata,...await parseInBrowser(browserFile),browserParsed:true}
+  return {...await parseInBrowser(browserFile,!!report,timeline),...metadata,browserParsed:true}
 }
 function needsNativeDemoImport(protocol){
   // Include older demos so the helper can report the unsupported protocol.
@@ -220,12 +228,12 @@ async function load(file){
     if(native&&official){
       try{return acceptDemo(await transferFile(file,true))}
       catch(e){
-        try{return acceptDemo(await parseInBrowser(file))}
+        try{return acceptDemo(await parseInBrowser(file,false,true))}
         catch{throw e}
       }
     }
     let parsed
-    try{parsed=await parseInBrowser(file)}
+    try{parsed=await parseInBrowser(file,false,true)}
     catch(e){
       if(!native)throw Error("浏览器无法解析这份录像，请使用装有本机助手的扩展打开。"+e.message)
       return acceptDemo(await transferFile(file,true))
@@ -241,8 +249,8 @@ async function pickDemo(path){
   importing=true
   $("choose").disabled=$("open").disabled=$("browser-open").disabled=true
   try{
-    const result=await nativeTransfer(path?{action:"openCsdmDemo",path}:{action:"pickDemo"},demoReceiver())
-    if(result)acceptDemo(await finishNativeImport(result))
+    const result=await nativeTransfer(path?{action:"openCsdmDemo",path,timeline:true}:{action:"pickDemo",timeline:true},demoReceiver())
+    if(result)acceptDemo(await finishNativeImport(result,null,true))
   }catch(e){
     const message="本机导入失败 · "+e.message
     if(demo)$("status").textContent=message
@@ -262,13 +270,15 @@ async function ensurePath(){
   droppedFile=null
   return sourcePath
 }
-async function transferFile(file,analyze){
-  const receive=demoReceiver(file)
-  const result=await nativeTransfer({action:analyze?"importDemo":"cacheDemo",size:file.size,name:file.name},async(msg,port)=>{
-    if(msg.state==="cached"){demo.output=msg.output;return msg.path}
+async function transferFile(file,analyze,report){
+  const receive=demoReceiver(file,report)
+  const result=await nativeTransfer({action:analyze?"importDemo":"cacheDemo",size:file.size,name:file.name,...(analyze?{timeline:true}:{})},async(msg,port)=>{
+    if(msg.state==="cached"){if(!report)demo.output=msg.output;return msg.path}
     if(msg.state!=="next")return receive(msg,port)
     const start=msg.offset
-    $(analyze?"import-progress":"status").textContent="正在保存本地副本 · "+Math.floor(start/file.size*100)+"%"
+    const progress="正在保存本地副本 · "+Math.floor(start/file.size*100)+"%"
+    if(report)report(progress)
+    else $(analyze?"import-progress":"status").textContent=progress
     const bytes=new Uint8Array(await file.slice(start,start+512*1024).arrayBuffer())
     let chunk
     if(bytes.toBase64)chunk=bytes.toBase64()
@@ -279,7 +289,7 @@ async function transferFile(file,analyze){
     }
     port.postMessage({chunk})
   })
-  return finishNativeImport(result)
+  return finishNativeImport(result,report,analyze)
 }
 $("open").onclick=$("drop").onclick=()=>pickDemo()
 $("browser-open").onclick=e=>{e.stopPropagation();$("file").click()}

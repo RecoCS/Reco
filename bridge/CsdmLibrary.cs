@@ -198,6 +198,8 @@ partial class Host {
         var files=ScanCsdmFolders(settings,skipped);
         var indexed=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var headers=files.ToDictionary(file=>file,ReadCsdmDemoHeader,StringComparer.OrdinalIgnoreCase);
+        var recorded=new HashSet<string>(RecordingHistory.Read(RecordingHistory.Store).SelectMany(r=>r.sources)
+            .Select(s=>s.key).Where(IsCsdmChecksum));
         var diskPaths=headers.Where(item=>item.Value!=null).ToLookup(item=>item.Value.checksum,item=>item.Key);
         var batch=new List<object>();
         Action<object> add=entry=>{
@@ -222,13 +224,15 @@ partial class Host {
                             if(available.Length!=0)indexed.Add(path);
                             var file=available.Length!=0?CsdmFileInfo(path):null;
                             add(new {name=match["name"],map=match["map"],date=match["date"],game=match["game"],
-                                checksum=checksum,analyzed=match["analyzed"],kills=match["kills"],
+                                checksum=checksum,recorded=recorded.Contains(checksum),analyzed=match["analyzed"],kills=match["kills"],
                                 duration=match["duration"],bytes=file==null?(long?)null:file.Length,
                                 modified=file==null?null:file.LastWriteTimeUtc.ToString("o"),
                                 path=path,available=available.Length!=0,stored=true});
                         }
                     }
                     database=true;
+                    try{db.MarkRecorded(recorded.ToArray());}
+                    catch(IOException e){databaseMessage="已录制标签同步失败 · "+e.Message;}
                 }
             }catch(IOException e){databaseMessage=e.Message;}
         }
@@ -237,6 +241,7 @@ partial class Host {
                 var file=CsdmFileInfo(item.Key);
                 add(new {name=Path.GetFileName(item.Key),path=item.Key,available=true,
                     modified=file==null?null:file.LastWriteTimeUtc.ToString("o"),bytes=file==null?(long?)null:file.Length,
+                    recorded=item.Value!=null&&recorded.Contains(item.Value.checksum),
                     checksum=item.Value==null?null:item.Value.checksum,game=item.Value==null?null:item.Value.game,
                     map=item.Value==null?null:item.Value.map});
             }

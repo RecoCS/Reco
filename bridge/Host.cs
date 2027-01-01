@@ -8,8 +8,8 @@ using System.Reflection;
 using System.Windows.Forms;
 [assembly: AssemblyTitle("RecoCS Native Host")]
 [assembly: AssemblyProduct("RecoCS")]
-[assembly: AssemblyVersion("0.12.0.0")]
-[assembly: AssemblyInformationalVersion("0.12.0")]
+[assembly: AssemblyVersion("0.15.0.0")]
+[assembly: AssemblyInformationalVersion("0.15.0")]
 partial class Host {
  static JavaScriptSerializer json=new JavaScriptSerializer();
  const string Origin="chrome-extension://nhkdimhkniogbpffhggkanemmhmnfkll/";
@@ -35,6 +35,10 @@ partial class Host {
    if(cfg.TryGetValue("action",out action)){
      bool automatic=cfg.ContainsKey("autoVersion")&&true.Equals(cfg["autoVersion"]);
      string request=action as string;
+     bool timeline=true.Equals(Value(cfg,"timeline"));
+     if(request=="recordingHistory"||request=="playRecording"||request=="toggleRecordingLink"){
+       RecordingHistory.Handle(cfg,request);return;
+     }
      if(request=="getTools"||request=="pickTools"||request=="clearTools"||request=="setTools"){
        SetTools(request,cfg,args);return;
      }
@@ -46,7 +50,7 @@ partial class Host {
        Send(new {state="profile",profile=ResolveImport(protocol,automatic,steam,Value(cfg,"convertedPath") as string)});
        return;
      }
-     if((string)action=="pickDemo"){ PickDemo(args,input); return; }
+     if((string)action=="pickDemo"){ PickDemo(args,input,timeline); return; }
      if((string)action=="pickRecordingFolder"){
        using(var picker=new FolderBrowserDialog()){
          picker.Description=true.Equals(Value(cfg,"preview"))?"选择预览目录":"选择正式录制目录";
@@ -74,10 +78,10 @@ partial class Host {
      if((string)action=="exportCsdm"){ ExportCsdm(args); return; }
      if((string)action=="openCsdmDemo"){
        if(!Tools.UseCsdm)throw new InvalidOperationException("CS:DM 已停用");
-       OpenDemo((string)cfg["path"],input);return;
+       OpenDemo((string)cfg["path"],input,timeline);return;
      }
      if((string)action=="cacheDemo" || (string)action=="importDemo"){
-       CacheDemo(input,Convert.ToInt64(cfg["size"]),(string)action=="importDemo",Value(cfg,"name") as string); return;
+       CacheDemo(input,Convert.ToInt64(cfg["size"]),(string)action=="importDemo",Value(cfg,"name") as string,timeline); return;
      }
    }
    if(cfg.TryGetValue("action",out action) && ((string)action=="loadSettings" || (string)action=="saveSettings")){
@@ -86,7 +90,7 @@ partial class Host {
    }
    string operation=action as string;
    bool updating=operation=="updateHlae";
-   if(!updating && operation!="recordBatch" && operation!="installOffline" && operation!="selectOfflineFolder" && operation!="importSteamDepots")
+   if(!updating && operation!="recordBatch" && operation!="recordTransition" && operation!="installOffline" && operation!="selectOfflineFolder" && operation!="importSteamDepots")
      throw new InvalidDataException("请重新加载 RecoCS 扩展");
    // One session at a time across all extension tabs and Chrome profiles.
    using(var gate=new System.Threading.Mutex(false,@"Local\CSdemoStudioRecordingOrUpdate")){
@@ -112,6 +116,8 @@ partial class Host {
          if(operation=="installOffline")InstallOffline(protocol,automatic,target,folder);
          else ImportSteamDepots(protocol,automatic,target,folder,Value(cfg,"commonManifest") as string,Value(cfg,"windowsManifest") as string);
          Send(new {state="profile",profile=Resolve(protocol,automatic)});
+       } else if(operation=="recordTransition"){
+         RecordTransition(cfg);
        } else if(updating) {
          var external=ExternalHlae().FirstOrDefault();
          var local=external??HlaeDirectory(null);
@@ -177,13 +183,18 @@ partial class Host {
    CheckGameIdle();
    Progress("正在读取 Demo 中的观战位置");
    var demo=ReadAnalyzedDemo(path);
+   string expectedChecksum=Value(request,"expectedChecksum") as string;
+   if(!String.IsNullOrEmpty(expectedChecksum)&&!Equals(expectedChecksum,Value(demo,"checksum")))
+       throw new IOException("Demo 文件已更换，请重新导入后录制");
+   string sourceKey=Value(request,"sourceKey") as string;
+   bool preview=true.Equals(Value(request,"preview"))||true.Equals(Value(request,"previewSubfolder"));
    int completed=0;
    foreach(Dictionary<string,object> job in jobs){
        Progress("正在录制 "+(completed+1)+"/"+jobs.Count+" · "+job["outputFileName"]);
        var live=resolve();
        if(!live.ready||live.hlaeExe==null||GameVersion(live.exe)!=expected||Protocol(path)!=protocol)
          throw new IOException("CS2 或 Demo 版本已变化，已暂停录制");
-       string folder=Record(job,path,live,demo,output,startup);
+       string folder=Record(job,path,live,demo,output,startup,sourceKey,preview);
        completed++;
        LogRecording("已完成 "+completed+"/"+jobs.Count+" · "+folder);
        Send(new {state="recorded",completed=completed,folder=folder});
@@ -203,7 +214,7 @@ partial class Host {
    return File.Exists(bundled)?bundled:
      OnPath("ffmpeg.exe").Concat(ToolFiles(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"ffmpeg"),"ffmpeg.exe",2)).FirstOrDefault();
  }
- static string Record(Dictionary<string,object> cfg,string path,Profile profile,Dictionary<string,object> demo,string output,CaptureStartup startup) {
+ static string Record(Dictionary<string,object> cfg,string path,Profile profile,Dictionary<string,object> demo,string output,CaptureStartup startup,string sourceKey,bool preview) {
    string display=Value(cfg,"studioDisplay") as string;
    cfg.Remove("studioDisplay");
    if(display!=null&&display!="windowed"&&display!="borderless"&&display!="fullscreen")
@@ -229,7 +240,14 @@ partial class Host {
      var encoding=Value(cfg,"studioEncoding") as Dictionary<string,object>;
      if(encoding!=null)encoding["badge"]="";
    }
+   var naming=Value(cfg,"studioNames") as Dictionary<string,object>;
    using(var capture=new RoundCapture(cfg,output,encoder)){
+     bool tagged=false;
+     capture.OnPublished((file,rounds)=>{
+       var source=new RecordedSource(demo,sourceKey,(string)naming["demo"],(string)naming["player"],(string)cfg["outputFileName"],rounds);
+       SaveVideo(file,output,"clip",preview,source);
+       if(!tagged){SyncRecordedTags(new[]{source.key});tagged=true;}
+     });
      LogRecording(cfg["width"]+"×"+cfg["height"]+" · "+cfg["framerate"]+" FPS · "+capture.Root);
      CheckValve(profile.exe);
      capture.PrepareFeed();

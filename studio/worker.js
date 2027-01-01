@@ -39,6 +39,48 @@ function demoTiming(b){
   }catch{/* Some recordings omit or compress the final message. */}
   return {limit}
 }
+// Match ReadCsdmDemoHeader for drag-and-drop files before a native copy exists.
+function sourceChecksum(b){
+  let i=16
+  function read(){
+    let n=0
+    for(let shift=0;shift<=28&&i<b.length;shift+=7){
+      const byte=b[i++]
+      n+=(byte&127)*2**shift
+      if(byte<128)return n
+    }
+    throw Error("Demo 文件头不完整")
+  }
+  try{
+    if(read()!==1)return
+    read()
+    const length=read(),end=i+length,fields={},decoder=new TextDecoder()
+    if(length>65536||end>b.length)return
+    while(i<end){
+      const key=read(),field=key>>3
+      switch(key&7){
+        case 0:fields[field]=read()|0;break
+        case 1:i+=8;break
+        case 2:{
+          const size=read()
+          fields[field]=decoder.decode(b.subarray(i,i+size))
+          i+=size
+          break
+        }
+        case 5:i+=4;break
+        default:return
+      }
+    }
+    if(i!==end||![2,3,4,5,11,12,13].every(k=>fields[k]))return
+    const identity=[5,3,4,2,13,12,11].map(k=>[3,4].includes(k)?fields[k].replaceAll("\ufffd",""):fields[k]).join("")+b.length
+    let crc=0xffffffffffffffffn
+    for(const byte of new TextEncoder().encode(identity)){
+      crc^=BigInt(byte)
+      for(let bit=0;bit<8;bit++)crc=(crc>>1n)^(crc&1n?0xc96c5795d7870f42n:0n)
+    }
+    return BigInt.asUintN(64,~crc).toString(16)
+  }catch{return undefined}
+}
 function demoClutches(rows){
   const rounds=new Map()
   for(const e of rows){
@@ -85,25 +127,53 @@ function demoClutches(rows){
     ...entry,won:r.winner==null?null:r.winner===entry.side
   })))
 }
-self.onmessage=async({data:file})=>{
+function collectTransitionEvents(rows){
+  const shots=[],damages=[],actions=[]
+  const types={weapon_reload:"reload",item_equip:"equip",player_spawn:"spawn",player_disconnect:"disconnect"}
+  for(const e of rows){
+    if(e.is_warmup_period)continue
+    const tick=e.tick,id=e.user_steamid||e.xuid,round=e.playbackRound,weapon=e.weapon?.replace(/^weapon_/,"")
+    if(e.event_name==="weapon_fire")shots.push({tick,id,round,weapon,x:e.user_X,y:e.user_Y,z:e.user_Z})
+    if(e.event_name==="player_hurt")damages.push({tick,id:e.attacker_steamid,victim:id,round,weapon,
+      damage:e.dmg_health,armor:e.dmg_armor,health:e.health,hitgroup:e.hitgroup})
+    if(types[e.event_name])actions.push({tick,id,kind:types[e.event_name],weapon:e.item})
+  }
+  return {shots,damages,actions}
+}
+self.onmessage=async({data})=>{
   try{
+    const timeline=data.timeline===true,file=timeline?data.file:data
     await wasm_bindgen({module_or_path:"demoparser2_bg.wasm"})
     const b=new Uint8Array(await file.arrayBuffer())
     if(b.length<16 || new TextDecoder().decode(b.slice(0,7))!=="PBDEMS2")throw Error("请选择已解压的 CS2 Demo")
     const header=Object.fromEntries(wasm_bindgen.parseHeader(b))
     // A player with no kills still belongs on the roster. Use one parser pass.
-    const rows=wasm_bindgen.parseEvents(b,["player_death","player_spawn","player_connect","player_disconnect",
-      "round_start","round_freeze_end","round_end","round_officially_ended"],
+    const names=["player_death","player_spawn","player_connect","player_disconnect",
+      "round_start","round_freeze_end","round_end","round_officially_ended"]
+    if(timeline)names.push("weapon_fire","player_hurt","weapon_reload","item_equip")
+    const rows=wasm_bindgen.parseEvents(b,names,
       ["X","Y","Z","team_num"],["total_rounds_played","is_warmup_period"]).map(e=>Object.fromEntries(e)).sort((a,z)=>a.tick-z.tick)
     const roster=readRoster(rows)
-    const events=rows.filter(e=>e.event_name==="player_death")
+    const opening=new Map()
+    for(const e of rows)if(!e.is_warmup_period&&e.event_name==="player_spawn"&&[2,3].includes(e.user_team_num)&&
+      !opening.has(e.user_steamid))opening.set(e.user_steamid,e.user_team_num)
+    for(const p of roster)p.side=opening.get(p.id)
     const rounds=[]
     for(const e of rows){
       if(e.is_warmup_period)continue
       if(e.event_name==="round_start")rounds.push({start:e.tick,round:(e.total_rounds_played??rounds.length)+1})
       e.playbackRound=rounds.at(-1)?.round
+      if(e.event_name==="round_freeze_end"&&rounds.length)rounds.at(-1).freezeEnd=e.tick
+      if(e.event_name==="round_end"&&rounds.length)rounds.at(-1).wonAt=e.tick
       if(e.event_name==="round_officially_ended"&&rounds.length)rounds.at(-1).end=e.tick
     }
-    postMessage({header,events,roster,rounds,clutches:demoClutches(rows),...demoTiming(b)})
+    // A match can end without round_officially_ended. Ignore post-match
+    // disconnect deaths and weapon events after the final round was won.
+    const last=rounds.at(-1)
+    if(timeline&&last?.wonAt&&!last.end)last.end=last.wonAt
+    const played=timeline&&last?.end?rows.filter(e=>e.tick<=last.end):rows
+    const events=played.filter(e=>e.event_name==="player_death")
+    postMessage({header,sourceKey:sourceChecksum(b),events,roster,rounds,clutches:demoClutches(rows),...demoTiming(b),
+      ...(timeline?collectTransitionEvents(played):{})})
   }catch(e){postMessage({error:String(e)})}
 }

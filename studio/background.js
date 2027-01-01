@@ -6,7 +6,7 @@ chrome.runtime.onConnect.addListener(page=>{
   let active=null,closed=false
   page.onDisconnect.addListener(()=>{closed=true})
   page.onMessage.addListener(request=>{
-    if(request.action!=="recordBatch"||active)return
+    if(!["recordBatch","recordTransition"].includes(request.action)||active)return
     active=chrome.runtime.connectNative("local.recocs")
     let done=false
     active.onMessage.addListener(result=>{

@@ -20,15 +20,19 @@ partial class Host {
         readonly string display,audioCodec;
         readonly string pov;
         readonly string povHud;
+        readonly CapturePresentation presentation;
         readonly Profile profile;
         readonly CaptureStartup startup;
+        readonly string isolated;
         readonly List<string> takes=new List<string>();
         internal const int FirstPlaybackTick=96;
 
         internal DirectCapture(Row config,Profile profile,string encoder,string root,Row demo,string display,
-            string audioCodec="-c:a aac -b:a 256k",CaptureStartup startup=null) {
+            string audioCodec="-c:a aac -b:a 256k",CaptureStartup startup=null,CapturePresentation transitionLayout=null) {
             this.config=config;
             this.profile=profile;
+            var data=Value(config,"studioPresentation") as Row;
+            presentation=data==null?transitionLayout:new CapturePresentation(data);
             this.startup=startup;
             pov=(Value(config,"studioPov") as string)??"spectator";
             if(pov!="native"&&pov!="spectator"&&pov!="fixed"&&pov!="mod")throw new InvalidDataException("未知 POV 模式");
@@ -41,6 +45,7 @@ partial class Host {
             this.display=display;
             this.audioCodec=audioCodec;
             output=Path.Combine(root,"recording");
+            isolated=Path.Combine(output,"game-config");
             ff=(Row)config["ffmpegSettings"];
             var id=config["outputFileName"] as string;
             if(!Regex.IsMatch(id??"",@"\A[1-9][0-9]{16}\z"))throw new InvalidDataException("POV 玩家 SteamID64 无效");
@@ -78,12 +83,17 @@ partial class Host {
                 bool explicitHud=config.ContainsKey("studioPovHud");
                 int hideHud=!explicitHud&&pov=="spectator"?Flag(sequence,"showOnlyDeathNotices"):povHud=="hidden"?1:0;
                 add(setup,"cl_draw_only_deathnotices "+hideHud);
-                add(setup,"spec_show_xray "+Flag(sequence,"showXRay"));
+                bool xray=Flag(sequence,"showXRay")==1;
+                CapturePresentation.Observer(add,setup,xray,presentation);
                 add(setup,"mp_display_kill_assists "+Flag(sequence,"showAssists"));
                 int voices=true.Equals(sequence["playerVoicesEnabled"])?-1:0;
+                add(setup,"voice_modenable "+(voices==0?0:1));
                 add(setup,"tv_listen_voice_indices "+voices);
                 add(setup,"tv_listen_voice_indices_h "+voices);
-                add(setup,"mirv_deathmsg lifetime "+Convert.ToInt32(sequence["deathNoticesDuration"]));
+                var players=(IList)sequence["playersOptions"];
+                int lifetime=Convert.ToInt32(sequence["deathNoticesDuration"]);
+                add(setup,"mirv_deathmsg lifetime "+lifetime);
+                if(players.Count>0)add(setup,"mirv_deathmsg lifetimeMod 1");
                 add(setup,"mirv_streams record startMovieWav "+Flag(sequence,"recordAudio"));
                 add(setup,"mirv_streams record name \""+take+"\"");
                 add(setup,"mirv_streams settings add ffmpeg "+preset+" \"-c:v "+codec+" "+
@@ -92,41 +102,34 @@ partial class Host {
                 add(setup,"mirv_streams record fps "+Convert.ToDouble(config["framerate"]).ToString(CultureInfo.InvariantCulture));
                 foreach(string cmd in ((string)sequence["cfg"]).Split(new[]{'\n'},StringSplitOptions.RemoveEmptyEntries)){
                     if((explicitHud||pov!="spectator")&&cmd.StartsWith("cl_draw_only_deathnotices ",StringComparison.Ordinal))continue;
+                    // The standalone CS:DM export repeats these in its CFG.
+                    if(cmd=="mirv_deathmsg clear"||cmd=="mirv_deathmsg lifetime "+lifetime||
+                        (players.Count>0&&cmd=="mirv_deathmsg lifetimeMod 1"))continue;
                     add(setup,cmd);
                 }
-                var players=(IList)sequence["playersOptions"];
                 if(players.Count>0){
                     add(setup,"mirv_deathmsg filter add block=1");
-                    foreach(Row option in players)
+                    foreach(Row option in players){
+                        if(!Equals(option["steamId"],config["outputFileName"]))
+                            throw new InvalidDataException("击杀过滤玩家与录制玩家不一致");
                         if(true.Equals(option["showKill"]))
                             add(setup,"mirv_deathmsg filter add attackerMatch=x"+(string)option["steamId"]+
                                 " attackerIsLocal="+Flag(option,"highlightKill")+" block=0");
-                }
-                if(pov!="spectator"){
-                    if(povHud=="center"){
-                        // Keep the native health/armor/ammo panel alive. Hide
-                        // the surrounding panels again after each demo seek.
-                        add(setup,"cl_drawhud_force_radar -1");
-                        foreach(string panel in new[]{"HudRadar","HudTeamCounter","HudMoney","HudWeaponSelection",
-                            "HudHintText","HudAlerts","HudChat","HudGameIcons"}){
-                            add(setup,"mirv_panorama panelStyle panelId="+panel+" opacity=0");
-                            add(setup,"mirv_panorama panelStyle panelClassName=CSGO"+panel+" opacity=0");
-                        }
                     }
                 }
+                if(presentation==null)SetupHud(add,setup,pov,povHud);
+                else{
+                    if(i==0)presentation.Setup(add,setup);
+                    SetupHud(add,setup,pov,"full");
+                    presentation.Apply(add,setup,pov);
+                }
                 if(pov=="native"){
-                    add(setup,"cl_force_spec_hud_color_to_team 0");
-                    add(setup,"cl_hud_color 0");
-                    add(setup,"cl_teammate_colors_show 0");
                     // Use the actual CS2 spectator HUD. Select before capture so
                     // the first frame after a seek already has the right target.
                     int lockTick=Math.Max(setup,start-16);
                     add(lockTick,"spec_mode 1");
                     add(lockTick,"spec_player "+slot);
-                    if(false.Equals(Value(config,"studioNativeInfo"))){
-                        add(lockTick,"mirv_panorama panelStyle panelId=jsHudSpecplayer__Bg opacity=0");
-                        add(lockTick,"mirv_panorama panelStyle panelId=HudSpecplayer__Avatar opacity=0");
-                    }
+                    if(presentation==null&&hideHud==0&&!true.Equals(Value(config,"studioNativeInfo")))ApplyPovHud(add,lockTick);
                 }
                 if(pov=="mod"){
                     int lockTick=Math.Max(setup,start-16);
@@ -145,11 +148,15 @@ partial class Host {
                 }
                 // Demo seeks and POV initialization can reset these cvars.
                 add(start,"cl_draw_only_deathnotices "+hideHud);
-                add(start,"spec_show_xray "+Flag(sequence,"showXRay"));
+                if(presentation!=null)presentation.Apply(add,start,pov);
+                else if(pov=="native"&&hideHud==0&&!true.Equals(Value(config,"studioNativeInfo")))
+                    ApplyPovHud(add,start);
+                CapturePresentation.Observer(add,start,xray,presentation);
                 add(start,"mp_display_kill_assists "+Flag(sequence,"showAssists"));
                 add(start,"tv_listen_voice_indices "+voices);
                 add(start,"tv_listen_voice_indices_h "+voices);
                 add(start,"mirv_streams record start");
+                if(start+1<end)CapturePresentation.Observer(add,start+1,xray,presentation);
                 add(end,"mirv_streams record end");
                 if(pov=="mod")add(end,"mirv_pov_mod 0");
                 int advance=Math.Max(end,Math.Min(end+Math.Min(rate,32),limit-1));
@@ -159,6 +166,30 @@ partial class Host {
             return schedule;
         }
 
+        // CS2 rebuilds the observer panel when the target changes. Preserve the
+        // health/ammo root and restore its two strokes hidden by spectator CSS.
+        internal static void SetupHud(Action<int,string> add,int tick,string mode,string hud){
+            if(mode!="spectator"&&hud=="center"){
+                add(tick,"cl_drawhud_force_radar -1");
+                foreach(string panel in new[]{"HudRadar","HudTeamCounter","HudMoney","HudWeaponSelection",
+                    "HudHintText","HudAlerts","HudChat","HudGameIcons"}){
+                    add(tick,"mirv_panorama panelStyle panelId="+panel+" opacity=0");
+                    add(tick,"mirv_panorama panelStyle panelClassName=CSGO"+panel+" opacity=0");
+                }
+            }
+            if(mode=="native"){
+                add(tick,"cl_force_spec_hud_color_to_team 0");
+                add(tick,"cl_hud_color 0");
+                add(tick,"cl_teammate_colors_show 0");
+            }
+        }
+        internal static void ApplyPovHud(Action<int,string> add,int tick){
+            add(tick,"cl_spec_show_bindings 0");
+            add(tick,"mirv_panorama panelStyle panelCssClass=HudSpecplayerParentContainer visibility=collapse");
+            add(tick,"mirv_panorama panelStyle panelCssClass=HudSpecplayer__Avatar opacity=0");
+            add(tick,"mirv_panorama panelStyle panelId=jsHudSpecplayer__Bg opacity=0");
+            add(tick,"mirv_panorama panelStyle panelCssClass=hud-HA__stroke visibility=visible");
+        }
         static int Flag(Row row,string key){return true.Equals(Value(row,key))?1:0;}
         [DllImport("kernel32.dll",CharSet=CharSet.Unicode)]
         static extern bool CreateHardLink(string alias,string source,IntPtr reserved);
@@ -211,12 +242,19 @@ partial class Host {
             return mount.Replace(gameInfo,m=>m.Groups[1].Value+"csgo/csdm\n"+m.Value,1);
         }
 
-        internal void Run(string source) {
+        internal string LaunchCfgDirectory(string csgo) {
+            // HLAE 2.187+ mounts USRLOCALCSGO in the game's search paths.
+            Version version;
+            return Version.TryParse(profile.hlae,out version)&&version>=new Version(2,187,0)
+                ?Path.Combine(isolated,"cfg"):Path.Combine(csgo,"cfg");
+        }
+        internal void Run(string source,TransitionTake flight=null) {
             CheckGameIdle();
             if((pov=="fixed"||pov=="mod")&&profile.povMod)profile.hlaeExe=Path.Combine(PovRoot,"HLAE.exe");
-            Progress("录制视角 · "+(pov=="native"?"原生第一人称观战":pov=="fixed"?"固定 POV":pov=="mod"?"增强 POV":"第一人称观战")+
+            Progress("录制视角 · "+(pov=="native"?"仿 POV":pov=="fixed"?"固定 POV":pov=="mod"?"增强 POV":"第一人称观战")+
                 (pov=="spectator"?"":" · HUD "+povHud)+" · "+config["outputFileName"]+" · 观战位置 "+slot);
-            var schedule=Schedule();
+            var layout=presentation;
+            var schedule=flight==null?Schedule():flight.Schedule(slot,output);
             if(root.IndexOfAny(new[]{';','"','\r','\n'})>=0)
                 throw new IOException("录制目录含游戏命令无法使用的字符");
             Directory.CreateDirectory(output);
@@ -229,6 +267,8 @@ partial class Host {
             if(plugin==null)throw new FileNotFoundException("回放插件已不可用，请重新检查工具目录");
             var settings=Encoding.UTF8.GetBytes("[Ffmpeg]\nPath="+encoder+"\n");
             if(File.Exists(backup))throw new IOException("发现尚未恢复的 CS2 gameinfo.gi.backup，请结束上一次回放后再录制");
+            if(Directory.Exists(isolated))throw new IOException("录制配置目录已存在，请重新开始录制");
+            Directory.CreateDirectory(Path.Combine(isolated,"cfg"));
             try{
                 if(!CreateHardLink(demo,source,IntPtr.Zero))File.Copy(source,demo);
                 WriteNew(sidecar,Encoding.UTF8.GetBytes(json.Serialize(schedule)));
@@ -238,8 +278,10 @@ partial class Host {
                 try{
                     using(var configFile=new TemporaryFile(gameInfo,Encoding.UTF8.GetBytes(patched)))
                     using(var server=new TemporaryFile(Path.Combine(csgo,@"csdm\bin\server.dll"),File.ReadAllBytes(plugin)))
+                    using(var radioCfg=layout==null||layout.Radio==null?null:
+                        new TemporaryFile(Path.Combine(LaunchCfgDirectory(csgo),layout.RadioFile),layout.Radio))
                     using(var launchCfg=startup==null||startup.CfgFile==null?null:
-                        new TemporaryFile(Path.Combine(csgo,"cfg",startup.CfgFile),startup.Cfg))
+                        new TemporaryFile(Path.Combine(LaunchCfgDirectory(csgo),startup.CfgFile),startup.Cfg))
                     using(var ffmpegIni=new TemporaryFile(Path.Combine(Path.GetDirectoryName(profile.hlaeExe),@"ffmpeg\ffmpeg.ini"),settings)){
                         // Only retry a failed loader. Never replay a session after
                         // attaching to CS2, including when the user closed the game.
@@ -250,13 +292,12 @@ partial class Host {
                     if(File.Exists(backup)&&File.ReadAllBytes(backup).SequenceEqual(original)&&
                         File.ReadAllBytes(gameInfo).SequenceEqual(original))File.Delete(backup);
                 }
-                MuxTakes();
-                var isolated=Path.Combine(output,"game-config");
-                if(Directory.Exists(isolated))Directory.Delete(isolated,true);
             }finally{
                 if(File.Exists(sidecar))File.Delete(sidecar);
                 if(File.Exists(demo))File.Delete(demo);
+                if(Directory.Exists(isolated))Directory.Delete(isolated,true);
             }
+            if(flight==null||!flight.Probe)MuxTakes(flight!=null);
         }
 
         sealed class LoaderFailure : IOException {
@@ -269,24 +310,36 @@ partial class Host {
             string select=pov=="fixed"?" +mirv_pov x"+config["outputFileName"]:pov=="mod"?" +mirv_pov -1":"";
             string extra=startup==null||String.IsNullOrEmpty(startup.Arguments)?"":" "+startup.Arguments;
             string cfg=startup==null||startup.CfgFile==null?"":" +exec "+startup.CfgFile;
-            return "-insecure -novid -width "+config["width"]+" -height "+config["height"]+
+            // Start clean even if +exec enabled spectator overlays. The schedule
+            // restores requested values after the observer is attached.
+            if(presentation!=null)cfg+=" +spec_show_xray 0 +sv_grenade_trajectory_time_spectator 0"+
+                " +sv_grenade_trajectory_prac_trailtime 0 +sv_grenade_trajectory_prac_pipreview 0";
+            string region=startup==null?"-worldwide":startup.Region;
+            return region+" -insecure -afxDisableSteamStorage -novid -width "+config["width"]+" -height "+config["height"]+
                 " "+mode+extra+cfg+select+" +playdemo "+Arg(demo);
         }
-        void Launch(string demo) {
+        internal ProcessStartInfo LoaderInfo(string demo) {
             string gameArgs=GameArguments(demo);
             var hlaeDir=Path.GetDirectoryName(profile.hlaeExe);
-            var info=new ProcessStartInfo(profile.hlaeExe,"-customLoader -noGui -autoStart -noConfig -afxDisableSteamStorage"+
+            var info=new ProcessStartInfo(profile.hlaeExe,"-customLoader -noGui -autoStart -noConfig"+
+                " -addEnv "+Arg("USRLOCALCSGO="+isolated)+
                 " -hookDllPath "+Arg(Path.Combine(hlaeDir,@"x64\AfxHookSource2.dll"))+
                 " -programPath "+Arg(profile.exe)+" -cmdLine "+Arg(gameArgs)){
                 UseShellExecute=false,WorkingDirectory=hlaeDir,CreateNoWindow=true
             };
-            info.EnvironmentVariables["USRLOCALCSGO"]=Path.Combine(output,"game-config");
-            Directory.CreateDirectory(info.EnvironmentVariables["USRLOCALCSGO"]);
+            // Custom Loader appends -addEnv to its inherited environment. Avoid duplicate keys.
+            info.EnvironmentVariables.Remove("USRLOCALCSGO");
             // The playback plugin reads its local sequence file at boot.
             // Do not attach this session to any running CS:DM daemon.
             info.EnvironmentVariables["CSDM_WS_PORT"]="65535";
+            return info;
+        }
+        void Launch(string demo) {
+            var info=LoaderInfo(demo);
             CheckGameIdle();
+            LogRecording("独立录制配置 · "+isolated+" · 已指定 -afxDisableSteamStorage");
             DateTime launch=DateTime.UtcNow;
+            using(var protection=profile.steam?SteamConfigProtection.ForActiveUser():null)
             using(var loader=Process.Start(info)){
                 var startup=Stopwatch.StartNew();
                 while(startup.Elapsed<TimeSpan.FromSeconds(90)){
@@ -331,13 +384,17 @@ partial class Host {
             uint exitCode=CaptureExitCode(handle);
             if(exitCode!=0)throw new IOException("CS2 采集异常退出（0x"+exitCode.ToString("X8")+"）");
         }
-        void MuxTakes() {
+        void MuxTakes(bool keepCamera) {
             var sequences=(IList)config["sequences"];
             string format=(string)ff["videoContainer"];
             for(int i=0;i<sequences.Count;i++){
                 var span=(Row)sequences[i];
                 string take="take-"+(i+1).ToString("D3");
                 string folder=Path.Combine(output,take);
+                if(keepCamera){
+                    var files=Directory.GetFiles(folder,"*.cam",SearchOption.AllDirectories);
+                    if(files.Length==1)File.Copy(files[0],Path.Combine(output,"actual.cam"));
+                }
                 string video=Path.Combine(folder,"video."+format);
                 if(!File.Exists(video)||new FileInfo(video).Length<128)
                     throw new IOException("HLAE 未生成第 "+(i+1)+" 个镜头的底片");
